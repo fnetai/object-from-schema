@@ -1,39 +1,39 @@
 import prompt from '@fnet/prompt';
 
 /**
- * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures, enforcing required properties, utilizing default values, and providing hints for skipping optional properties without defaults through prompts.
+ * Generates a JSON object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
  * 
  * @param {Object} args - The arguments for the function.
- * @param {Object} args.schema - The JSON schema to base the user prompts on.
- * @returns {Promise<Object>} The generated JSON object that conforms to the provided schema.
+ * @param {Object} args.schema - The JSON schema to base the user prompts on, with support for custom attributes.
+ * @returns {Promise<Object>} The generated JSON object that conforms to the provided schema and utilizes enhanced input types where specified.
  */
 export default async ({ schema }) => {
   async function collectInputsForSchema(schema, path = '', requiredFields = []) {
     const obj = {};
 
-    // Process properties
     if (schema.properties) {
       for (const [key, value] of Object.entries(schema.properties)) {
         const fullPath = `${path}${key}`;
         const isRequired = requiredFields.includes(key);
         const defaultValue = value.default;
         const hasDefault = defaultValue !== undefined;
-        // Determine if the property is optional and has no default value
         const isOptionalNoDefault = !isRequired && !hasDefault;
+        // Check for custom `subtype` attribute
+        const inputType = value.subtype === 'password' ? 'password' : 'input';
+
         if (value.type === 'object') {
           const nextRequiredFields = value.required || [];
           obj[key] = await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields);
         } else {
           const answer = await prompt([
             {
-              type: 'input',
+              type: inputType, // Use custom subtype if specified
               name: key,
               message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${hasDefault ? ` [Default: ${defaultValue}]` : ''}${isOptionalNoDefault ? ' (optional, skip with Enter)' : ''}`,
               initial: hasDefault ? defaultValue : undefined,
               validate: (input) => isRequired && !input.trim() ? 'This field is required.' : true,
             }
           ]);
-          // Use the default value if the input is empty and a default is specified, or skip optional fields without a default by using an empty string
           obj[key] = answer[key] !== '' ? answer[key] : defaultValue;
         }
       }

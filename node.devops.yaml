@@ -2,5 +2,5 @@ targets:
   - name: npm
     enabled: false
     params:
-        name: "@flownet/json-generator"
+        name: "@fnet/object-from-schema"
         version: "0.1.0"

@@ -1,6 +1,16 @@
-name: json-generator
+name: object-from-schema
+
+npm::name: "@fnet/object-from-schema"
+s::repo.url: https://gitlab.com/fnetai/object-from-schema.git
 
 features:
   app: false
+  json: true
   rollup:
     iife: false
+
+inputs:
+  - name: schema
+    type: string
+    required: true
+    description: The schema to use for creating object.
