@@ -3,4 +3,4 @@ targets:
     enabled: true
     params:
       name: "@fnet/object-from-schema"
-      version: 0.1.1
+      version: 0.1.2

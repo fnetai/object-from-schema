@@ -1,4 +1,5 @@
-import prompt from '@fnet/prompt';
+import fnetPrompt from '@fnet/prompt';
+import fnetYaml from '@fnet/yaml';
 
 /**
  * Generates a JSON object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
@@ -8,6 +9,8 @@ import prompt from '@fnet/prompt';
  * @returns {Promise<Object>} The generated JSON object that conforms to the provided schema and utilizes enhanced input types where specified.
  */
 export default async ({ schema }) => {
+  schema = await loadSchema(schema);
+
   async function collectInputsForSchema(schema, path = '', requiredFields = []) {
     const obj = {};
 
@@ -25,7 +28,7 @@ export default async ({ schema }) => {
           const nextRequiredFields = value.required || [];
           obj[key] = await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields);
         } else {
-          const answer = await prompt([
+          const answer = await fnetPrompt([
             {
               type: inputType, // Use custom subtype if specified
               name: key,
@@ -51,7 +54,7 @@ export default async ({ schema }) => {
         };
       });
 
-      const { selectedOption } = await prompt([
+      const { selectedOption } = await fnetPrompt([
         {
           type: 'select',
           name: 'selectedOption',
@@ -73,3 +76,27 @@ export default async ({ schema }) => {
 
   return result;
 };
+
+/**
+ * Determines whether the schema source is a local file path, a URL, or a direct object.
+ * If the source is a string, it attempts to load the content as YAML or JSON from the given file path or URL.
+ * @param {string|Object} source - The schema source to be loaded.
+ * @returns {Promise<Object>} The loaded and parsed schema object.
+ */
+async function loadSchema(source) {
+  if (typeof source === 'object') {
+    // Direct object schema, return as is.
+    return source;
+  } else if (typeof source === 'string') {
+    // Use the @fnet/yaml library to load and parse the content from a URL or file path.
+    try {
+      const { parsed } = await fnetYaml({ file: source });
+      return parsed;
+    } catch (error) {
+      console.error(`Error loading schema from ${source}:`, error);
+      throw error;
+    }
+  } else {
+    throw new Error('Unsupported schema format');
+  }
+}
