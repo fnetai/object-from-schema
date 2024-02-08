@@ -1,6 +1,6 @@
 targets:
   - name: npm
-    enabled: false
+    enabled: true
     params:
-        name: "@fnet/object-from-schema"
-        version: "0.1.0"
+      name: "@fnet/object-from-schema"
+      version: 0.1.1

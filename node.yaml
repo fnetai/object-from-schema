@@ -1,7 +1,7 @@
 name: object-from-schema
 
 npm::name: "@fnet/object-from-schema"
-s::repo.url: https://gitlab.com/fnetai/object-from-schema.git
+s::repo.url: git+https://gitlab.com/fnetai/object-from-schema.git
 
 features:
   app: false
