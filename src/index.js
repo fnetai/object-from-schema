@@ -1,29 +1,32 @@
 import prompt from '@fnet/prompt';
 
 /**
- * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures, using prompts to collect user input.
+ * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures and enforcing required properties through prompts.
  * 
  * @param {Object} args - The arguments for the function.
  * @param {Object} args.schema - The JSON schema to base the user prompts on.
  * @returns {Promise<Object>} The generated JSON object that conforms to the provided schema.
  */
 export default async ({ schema }) => {
-  async function collectInputsForSchema(schema, path = '') {
+  async function collectInputsForSchema(schema, path = '', requiredFields = []) {
     const obj = {};
 
     // Process properties
     if (schema.properties) {
       for (const [key, value] of Object.entries(schema.properties)) {
         const fullPath = `${path}${key}`;
+        const isRequired = requiredFields.includes(key);
         if (value.type === 'object') {
-          obj[key] = await collectInputsForSchema(value, `${fullPath}.`);
+          // If the property is an object, pass down the required properties specific to this object
+          const nextRequiredFields = value.required || [];
+          obj[key] = await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields);
         } else {
           const answer = await prompt([
             {
               type: 'input',
               name: key,
-              message: value.description || `Enter the value for ${fullPath}:`,
-              validate: (input) => input.trim() !== '' || 'This field is required',
+              message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}`,
+              validate: (input) => isRequired ? (input.trim() !== '' || 'This field is required.') : true,
             }
           ]);
           obj[key] = answer[key];
@@ -53,13 +56,15 @@ export default async ({ schema }) => {
       ]);
 
       const selectedSchema = choices.find(w => w.name === selectedOption).schema;
-      Object.assign(obj, await collectInputsForSchema(selectedSchema, path));
+      const nextRequiredFields = selectedSchema.required || [];
+      Object.assign(obj, await collectInputsForSchema(selectedSchema, path, nextRequiredFields));
     }
     
     return obj;
   }
 
-  const result = await collectInputsForSchema(schema);
+  const requiredFields = schema.required || [];
+  const result = await collectInputsForSchema(schema, '', requiredFields);
 
   return result;
 };
