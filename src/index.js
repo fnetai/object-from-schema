@@ -1,7 +1,7 @@
 import prompt from '@fnet/prompt';
 
 /**
- * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures, enforcing required properties, and utilizing default values through prompts.
+ * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures, enforcing required properties, utilizing default values, and providing hints for skipping optional properties without defaults through prompts.
  * 
  * @param {Object} args - The arguments for the function.
  * @param {Object} args.schema - The JSON schema to base the user prompts on.
@@ -18,8 +18,9 @@ export default async ({ schema }) => {
         const isRequired = requiredFields.includes(key);
         const defaultValue = value.default;
         const hasDefault = defaultValue !== undefined;
+        // Determine if the property is optional and has no default value
+        const isOptionalNoDefault = !isRequired && !hasDefault;
         if (value.type === 'object') {
-          // If the property is an object, pass down the required properties specific to this object
           const nextRequiredFields = value.required || [];
           obj[key] = await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields);
         } else {
@@ -27,12 +28,12 @@ export default async ({ schema }) => {
             {
               type: 'input',
               name: key,
-              message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${hasDefault ? ` [Default: ${defaultValue}]` : ''}`,
+              message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${hasDefault ? ` [Default: ${defaultValue}]` : ''}${isOptionalNoDefault ? ' (optional, skip with Enter)' : ''}`,
               initial: hasDefault ? defaultValue : undefined,
               validate: (input) => isRequired && !input.trim() ? 'This field is required.' : true,
             }
           ]);
-          // Use the default value if the input is empty and a default is specified
+          // Use the default value if the input is empty and a default is specified, or skip optional fields without a default by using an empty string
           obj[key] = answer[key] !== '' ? answer[key] : defaultValue;
         }
       }
