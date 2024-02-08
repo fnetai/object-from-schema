@@ -33,12 +33,15 @@ export default async ({ schema }) => {
 
     // Process oneOf
     if (schema.oneOf) {
-      const choices = schema.oneOf.map((option, index) => ({
-        name: `Option ${index + 1}`,
-        value: index,
-        description: option.description || `Option ${index + 1}`,
-        schema: option,
-      }));
+      const choices = schema.oneOf.map((option, index) => {
+        const propertiesHint = Object.keys(option.properties || {}).join(', ');
+        return {
+          name: `Option ${index + 1} (${propertiesHint})`,
+          value: index,
+          description: option.description || `Option ${index + 1} with properties: ${propertiesHint}`,
+          schema: option,
+        };
+      });
 
       const { selectedOption } = await prompt([
         {
@@ -57,8 +60,6 @@ export default async ({ schema }) => {
   }
 
   const result = await collectInputsForSchema(schema);
-
-  // Here, assume validation against the schema is handled elsewhere or by another process.
 
   return result;
 };
