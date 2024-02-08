@@ -1,7 +1,7 @@
 import prompt from '@fnet/prompt';
 
 /**
- * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures and enforcing required properties through prompts.
+ * Generates a JSON object based on a provided JSON schema, including support for `oneOf` structures, enforcing required properties, and utilizing default values through prompts.
  * 
  * @param {Object} args - The arguments for the function.
  * @param {Object} args.schema - The JSON schema to base the user prompts on.
@@ -16,6 +16,8 @@ export default async ({ schema }) => {
       for (const [key, value] of Object.entries(schema.properties)) {
         const fullPath = `${path}${key}`;
         const isRequired = requiredFields.includes(key);
+        const defaultValue = value.default;
+        const hasDefault = defaultValue !== undefined;
         if (value.type === 'object') {
           // If the property is an object, pass down the required properties specific to this object
           const nextRequiredFields = value.required || [];
@@ -25,11 +27,13 @@ export default async ({ schema }) => {
             {
               type: 'input',
               name: key,
-              message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}`,
-              validate: (input) => isRequired ? (input.trim() !== '' || 'This field is required.') : true,
+              message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${hasDefault ? ` [Default: ${defaultValue}]` : ''}`,
+              initial: hasDefault ? defaultValue : undefined,
+              validate: (input) => isRequired && !input.trim() ? 'This field is required.' : true,
             }
           ]);
-          obj[key] = answer[key];
+          // Use the default value if the input is empty and a default is specified
+          obj[key] = answer[key] !== '' ? answer[key] : defaultValue;
         }
       }
     }

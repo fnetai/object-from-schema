@@ -15,7 +15,16 @@ export default async (args) => {
           "CDK_DEFAULT_REGION": {
             "type": "string",
             "description": "AWS Region"
-          }
+          },
+          "OPTIONAL_KEY_1": {
+            "type": "string",
+            "description": "Optional Key 1"
+          },
+          "OPTIONAL_KEY_2": {
+            "type": "string",
+            "description": "Optional Key 1",
+            "default": "default value"
+          }          
         },
         "required": [
           "CDK_DEFAULT_ACCOUNT",
