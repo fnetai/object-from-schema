@@ -9,9 +9,9 @@ properties:
         description: AWS Account ID
         subtype: password
       CDK_DEFAULT_REGION:
-        type: string
+        type: number
         description: AWS Region
-        default: us-east-1
+        default: 0
       OPTIONAL_KEY_1:
-        type: string
+        type: boolean
         description: Optional Key 1
