@@ -1,14 +1,16 @@
 import fnetPrompt from '@fnet/prompt';
 import fnetYaml from '@fnet/yaml';
+import { Document } from 'yaml';
 
 /**
- * Generates a JSON object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
+ * Generates a YAML formatted object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
  * If a `ref` object is provided, it will use the values from the `ref` as defaults for the schema properties.
+ * The result is returned as a YAML string with comments.
  * 
  * @param {Object} args - The arguments for the function.
  * @param {Object} args.schema - The JSON schema to base the user prompts on.
  * @param {string|Object} [args.ref] - Optional. A reference object or file path/URL to use for default values.
- * @returns {Promise<Object>} The generated or revised JSON object.
+ * @returns {Promise<string>} The generated or revised YAML document as a string.
  */
 export default async ({ schema, ref }) => {
   // Load the schema
@@ -26,9 +28,13 @@ export default async ({ schema, ref }) => {
   }
 
   const requiredFields = schema.required || [];
-  const result = await collectInputsForSchema(schema, '', requiredFields, refObject);
+  const resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject);
 
-  return result;
+  // Convert the resulting object into a YAML document with comments
+  const yamlDoc = constructYamlDocument(resultObject, schema);
+
+  // Return the YAML document as a string
+  return yamlDoc.toString();
 };
 
 /**
@@ -65,7 +71,6 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
 
   return obj;
 }
-
 
 /**
  * Process a single schema property and collect the corresponding user input.
@@ -110,7 +115,7 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
- * Supports the use of a `ref` object for defaults.
+ * Supports the use of a `ref` object for defaults and constructs the YAML document with comments.
  * 
  * @param {Object} schema - The schema object containing `oneOf`.
  * @param {string} path - The current path in the schema (for nested objects).
@@ -147,6 +152,35 @@ async function processOneOf(schema, path, refObject) {
   const selectedSchema = selectedChoice.schema;
   const nextRequiredFields = selectedSchema.required || [];
   return await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject);
+}
+
+/**
+ * Constructs a YAML document from the provided object and schema.
+ * Adds comments based on the schema's `description` and `default` values.
+ * 
+ * @param {Object} obj - The object to convert to a YAML document.
+ * @param {Object} schema - The schema to use for adding comments to the YAML.
+ * @returns {Document} The constructed YAML document.
+ */
+function constructYamlDocument(obj, schema) {
+  const yamlDoc = new Document(obj);
+
+  // Traverse the schema and add comments based on description and default values
+  if (schema.properties) {
+    for (const [key, value] of Object.entries(schema.properties)) {
+      const node = yamlDoc.get(key);
+
+      if (value.description) {
+        node.commentBefore = value.description;  // Add the description as a comment before the node
+      }
+
+      if (value.default !== undefined) {
+        node.comment = `Default: ${value.default}`;  // Add the default value as a comment
+      }
+    }
+  }
+
+  return yamlDoc;
 }
 
 /**
