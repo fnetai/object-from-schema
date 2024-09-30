@@ -1,0 +1,17 @@
+"$schema": http://json-schema.org/draft-07/schema#
+type: object
+properties:
+  env:
+    type: object
+    properties:
+      CDK_DEFAULT_ACCOUNT:
+        type: string
+        description: AWS Account ID
+        subtype: password
+      CDK_DEFAULT_REGION:
+        type: string
+        description: AWS Region
+        default: us-east-1
+      OPTIONAL_KEY_1:
+        type: string
+        description: Optional Key 1

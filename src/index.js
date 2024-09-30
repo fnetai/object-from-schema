@@ -1,6 +1,6 @@
 import fnetPrompt from '@fnet/prompt';
 import fnetYaml from '@fnet/yaml';
-import { Document } from 'yaml';
+import { Document, isScalar } from 'yaml';
 
 /**
  * Generates a YAML formatted object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
@@ -156,7 +156,7 @@ async function processOneOf(schema, path, refObject) {
 
 /**
  * Constructs a YAML document from the provided object and schema.
- * Adds comments based on the schema's `description` and `default` values.
+ * Adds comments recursively based on the schema's `description` and `default` values.
  * 
  * @param {Object} obj - The object to convert to a YAML document.
  * @param {Object} schema - The schema to use for adding comments to the YAML.
@@ -165,20 +165,34 @@ async function processOneOf(schema, path, refObject) {
 function constructYamlDocument(obj, schema) {
   const yamlDoc = new Document(obj);
 
-  // Traverse the schema and add comments based on description and default values
-  if (schema.properties) {
-    for (const [key, value] of Object.entries(schema.properties)) {
-      const node = yamlDoc.get(key);
+  // Recursive helper function to add comments
+  function addComments(node, schemaNode) {
+    if (!schemaNode || typeof schemaNode !== 'object') return;
 
-      if (value.description) {
-        node.commentBefore = value.description;  // Add the description as a comment before the node
-      }
+    if (schemaNode.properties) {
+      for (const [key, value] of Object.entries(schemaNode.properties)) {
+        const yamlNode = node.get(key,true);
 
-      if (value.default !== undefined) {
-        node.comment = `Default: ${value.default}`;  // Add the default value as a comment
+        // Add description as a comment before the key
+        if (value.description && yamlNode && isScalar(yamlNode)) {
+          yamlNode.commentBefore = value.description;
+        }
+
+        // Add default value as a comment
+        if (value.default !== undefined && yamlNode && isScalar(yamlNode)) {
+          yamlNode.comment = `Default: ${value.default}`;
+        }
+
+        // Recursively handle nested objects
+        if (value.type === 'object' && yamlNode) {
+          addComments(yamlNode, value);
+        }
       }
     }
   }
+
+  // Start recursion
+  addComments(yamlDoc, schema);
 
   return yamlDoc;
 }
