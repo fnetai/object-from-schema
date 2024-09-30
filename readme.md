@@ -1,36 +1,41 @@
 # @fnet/object-from-schema
 
-### Overview
-The **@fnet/object-from-schema** project is designed to assist users in generating or updating JSON objects based on a specified JSON schema. This capability is particularly crucial when dealing with configuration files or setting up structured data that conforms to predefined formats.
+The `@fnet/object-from-schema` project is focused on offering a user-friendly way to generate and manage configuration files in YAML format using predefined JSON schemas. Below, we explain its main purposes and functionalities from the perspective of an end-user.
 
-### Main Purpose
-The primary purpose of this project is to offer an interactive way to create a JSON object that aligns with a provided schema. It achieves this through a series of user prompts that collect necessary data, ensuring that the final object adheres to predefined requirements, default values, and types. Optionally, it can also use an existing reference object as a basis, incorporating those values as defaults where applicable.
+## Main Purpose
 
-### Key Functionalities
+**Generate YAML Documents:** This project aims to help users create YAML documentation files by leveraging JSON schemas. It reduces the complexity involved in manually editing YAML files and ensures consistency by adhering to given schemas.
 
-1. **JSON Schema Parsing and Loading**
-   - Users can provide a JSON schema that defines the structure and constraints of the JSON object they wish to create.
-   - This schema can be loaded from various sources, including direct objects, file paths, or URLs.
+## Key Functionalities
 
-2. **Reference Object Integration**
-   - If a reference object is provided, it serves as a foundation by supplying default values where applicable, streamlining the user input process.
+### **Flexible Input Collection**
 
-3. **Recursive Input Collection**
-   - Handles nested objects and complex schema constructs such as `oneOf`, which allows users to select from multiple schema options.
-   - Ensures that all required fields are addressed and validated, guiding users through the schema step-by-step.
+- **Proactive User Prompts:** The tool prompts users to input values for each property defined in the provided JSON schema. It makes the interaction intuitive by providing descriptions and default values (if available), and it can handle complex schema elements such as nested objects and required fields.
 
-4. **User-friendly Prompts**
-   - Utilizes interactive prompts to collect user input, automatically generating questions based on the schema's structure and any specified descriptions.
-   - Supports enhanced input types, such as distinguishing between regular text fields and secure password inputs.
+- **Support for Default Values:** When a reference object or file (referred to as `ref`) is provided, the tool utilizes the values from this reference as defaults during its interactive prompts. This approach can be particularly useful for configurations that evolve over time but maintain a base structure.
 
-5. **Default Values and Validation**
-   - Incorporates default values specified within the schema or reference object, limiting the need for redundant user input.
-   - Validates required fields to ensure completeness and correctness of the input.
+### **Schema Handling**
 
-### User Experience
-From an end-user perspective, the **@fnet/object-from-schema** tool simplifies the often complex task of creating JSON objects that conform to specific schema rules. By guiding users through a series of prompts and leveraging available default values, it minimizes error and ensures compliance with the defined structure.
+- **Nested Schema Support:** The tool comprehensively handles nested schemas, allowing users to traverse and input values for deeply nested properties without confusion.
 
-### Significance
-This project is significant for developers and system administrators who often need to generate or update configuration and data files that must adhere to strict formats. The interactive nature of the tool reduces the likelihood of errors, enhances productivity, and ensures that the resulting JSON objects are both valid and correctly structured.
+- **OneOf Selection:** For schemas that contain `oneOf` elements, the tool intelligently prompts the user to select one of the options, ensuring valid configurations based on the user's selection.
 
-In summary, **@fnet/object-from-schema** provides an efficient, user-friendly solution for generating JSON objects based on given schemas, making it a valuable tool for anyone working extensively with JSON data and schemas.
+### **Output Formatting**
+
+- **YAML Output:** The primary output of the tool is a YAML document. This document is not only formatted according to the schema but also enriched with useful comments derived from the schema's descriptions and default values, making the YAML file more understandable and maintainable.
+
+- **Multiple Formats:** While the default output is a YAML string, the tool can also produce the configuration in JSON format or provide both formats as required by the user.
+
+## How It Works
+
+1. **Schema Loading:** Users provide a JSON schema directly or through a file/URL. The tool parses and validates this schema.
+  
+2. **Reference Loading:** Optionally, users can provide a reference configuration (ref), which the tool uses to prepopulate inputs.
+
+3. **User Interaction:** The tool prompts the user interactively to collect necessary values as per the schema, supporting detailed descriptions and required inputs.
+
+4. **YAML Construction:** Once all inputs are collected, it converts the data into a YAML format, adding comments and defaults for better clarity.
+
+5. **Output Generation:** Finally, it outputs the resulting YAML document or provides it in the desired format (YAML string, JSON object, or both).
+
+In summary, the `@fnet/object-from-schema` project simplifies the creation and management of YAML configuration files through an intuitive and interactive process guided by JSON schemas. It ensures valid, consistent, and well-documented configuration outputs, reducing manual errors and enhancing maintainability.
