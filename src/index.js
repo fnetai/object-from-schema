@@ -3,48 +3,58 @@ import fnetYaml from '@fnet/yaml';
 
 /**
  * Generates a JSON object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
+ * If a `ref` object is provided, it will use the values from the `ref` as defaults for the schema properties.
  * 
  * @param {Object} args - The arguments for the function.
- * @param {Object} args.schema - The JSON schema to base the user prompts on, with support for custom attributes.
- * @returns {Promise<Object>} The generated JSON object that conforms to the provided schema and utilizes enhanced input types where specified.
+ * @param {Object} args.schema - The JSON schema to base the user prompts on.
+ * @param {string|Object} [args.ref] - Optional. A reference object or file path/URL to use for default values.
+ * @returns {Promise<Object>} The generated or revised JSON object.
  */
-export default async ({ schema }) => {
-  // Load the schema using loadSchema function
+export default async ({ schema, ref }) => {
+  // Load the schema
   schema = await loadSchema(schema);
-  
+
+  // Load the ref (pre-existing object) if provided
+  let refObject = {};
+  if (ref) {
+    refObject = await loadRef(ref);
+  }
+
   // Ensure that schema is properly loaded
   if (!schema || typeof schema !== 'object') {
     throw new Error('Failed to load or parse the schema.');
   }
 
   const requiredFields = schema.required || [];
-  const result = await collectInputsForSchema(schema, '', requiredFields);
-  
+  const result = await collectInputsForSchema(schema, '', requiredFields, refObject);
+
   return result;
 };
 
 /**
  * Recursively collects user inputs based on the provided schema.
  * Supports nested objects, default values, optional fields, and oneOf.
+ * Uses `ref` values if provided for default inputs.
  * 
  * @param {Object} schema - JSON Schema object to base the prompts on.
  * @param {string} path - Current path in the schema (for nested objects).
  * @param {Array<string>} requiredFields - List of required fields for the current schema.
+ * @param {Object} refObject - The reference object to use for default values (if available).
  * @returns {Promise<Object>} The collected input as an object.
  */
-async function collectInputsForSchema(schema, path = '', requiredFields = []) {
-  const obj = {};
+async function collectInputsForSchema(schema, path = '', requiredFields = [], refObject = {}) {
+  const obj = { ...refObject };  // Start with the refObject if available
 
   // Process schema properties
   if (schema.properties) {
     for (const [key, value] of Object.entries(schema.properties)) {
-      obj[key] = await processSchemaProperty(key, value, path, requiredFields);
+      obj[key] = await processSchemaProperty(key, value, path, requiredFields, obj[key]);
     }
   }
 
   // Process schema oneOf
   if (schema.oneOf) {
-    const selectedOneOf = await processOneOf(schema, path);
+    const selectedOneOf = await processOneOf(schema, path, obj);
     if (selectedOneOf) {
       Object.assign(obj, selectedOneOf);
     }
@@ -55,26 +65,29 @@ async function collectInputsForSchema(schema, path = '', requiredFields = []) {
 
 /**
  * Process a single schema property and collect the corresponding user input.
- * Supports `subtype`, default values, and required field validation.
+ * Uses values from `refObject` as defaults if available.
  * 
  * @param {string} key - Property key in the schema.
  * @param {Object} value - Schema property object.
  * @param {string} path - Current path in the schema (for nested objects).
  * @param {Array<string>} requiredFields - List of required fields for the current schema.
- * @returns {Promise<any>} The collected user input for the property.
+ * @param {any} existingValue - The value from the `refObject` to be used as default (if available).
+ * @returns {Promise<any>} The collected or defaulted user input for the property.
  */
-async function processSchemaProperty(key, value, path, requiredFields) {
+async function processSchemaProperty(key, value, path, requiredFields, existingValue) {
   const fullPath = `${path}${key}`;
   const isRequired = requiredFields.includes(key);
   const defaultValue = value.default;
   const hasDefault = defaultValue !== undefined;
-  const isOptionalNoDefault = !isRequired && !hasDefault;
   const inputType = value.subtype === 'password' ? 'password' : 'input';
+
+  // If existingValue is provided, use it as the initial value
+  const initialValue = existingValue !== undefined ? existingValue : (hasDefault ? defaultValue : undefined);
 
   // Handle nested objects
   if (value.type === 'object') {
     const nextRequiredFields = value.required || [];
-    return await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields);
+    return await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields, existingValue || {});
   }
 
   // Handle primitive types
@@ -82,23 +95,25 @@ async function processSchemaProperty(key, value, path, requiredFields) {
     {
       type: inputType,
       name: key,
-      message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${hasDefault ? ` [Default: ${defaultValue}]` : ''}${isOptionalNoDefault ? ' (optional, skip with Enter)' : ''}`,
-      initial: hasDefault ? defaultValue : undefined,
+      message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
+      initial: initialValue,
       validate: (input) => (isRequired && !input.trim()) ? 'This field is required.' : true,
     }
   ]);
 
-  return answer[key] !== '' ? answer[key] : defaultValue;
+  return answer[key] !== '' ? answer[key] : initialValue;
 }
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
+ * Supports the use of a `ref` object for defaults.
  * 
  * @param {Object} schema - The schema object containing `oneOf`.
  * @param {string} path - The current path in the schema (for nested objects).
+ * @param {Object} refObject - The reference object for defaults (if available).
  * @returns {Promise<Object>} The collected input for the selected option.
  */
-async function processOneOf(schema, path) {
+async function processOneOf(schema, path, refObject) {
   const choices = schema.oneOf.map((option, index) => {
     const propertiesHint = Object.keys(option.properties || {}).join(', ');
     return {
@@ -125,25 +140,20 @@ async function processOneOf(schema, path) {
     throw new Error('Selected option does not match any available options.');
   }
 
-  if (!selectedChoice.schema) {
-    throw new Error('Selected option does not have a valid schema.');
-  }
-
   const selectedSchema = selectedChoice.schema;
   const nextRequiredFields = selectedSchema.required || [];
-  return await collectInputsForSchema(selectedSchema, path, nextRequiredFields);
+  return await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject);
 }
 
 /**
- * Determines whether the schema source is a local file path, a URL, or a direct object.
- * If the source is a string, it attempts to load the content as YAML or JSON from the given file path or URL.
+ * Loads a schema or reference object from a file path, URL, or directly from an object.
  * 
- * @param {string|Object} source - The schema source to be loaded.
- * @returns {Promise<Object>} The loaded and parsed schema object.
+ * @param {string|Object} source - The source of the schema or ref object.
+ * @returns {Promise<Object>} The loaded and parsed object.
  */
 async function loadSchema(source) {
   if (typeof source === 'object') {
-    return source;  // Direct object schema, return as is
+    return source;  // Direct object, return as is
   }
 
   if (typeof source === 'string') {
@@ -157,4 +167,15 @@ async function loadSchema(source) {
   }
 
   throw new Error('Unsupported schema format');
+}
+
+/**
+ * Loads a reference object from a file path, URL, or directly from an object.
+ * This is similar to `loadSchema` but for the `ref` object.
+ * 
+ * @param {string|Object} source - The source of the reference object.
+ * @returns {Promise<Object>} The loaded and parsed reference object.
+ */
+async function loadRef(source) {
+  return await loadSchema(source);  // For simplicity, we use the same loading logic as for schemas
 }

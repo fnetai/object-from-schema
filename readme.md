@@ -1,25 +1,36 @@
 # @fnet/object-from-schema
 
-**@fnet/object-from-schema** is a utility designed to assist users in generating structured JSON objects based on specified JSON schemas. From an end-user perspective, the tool's primary function is to enable the creation of complex and nested JSON configurations through a series of interactive prompts, which guide the user step-by-step.
+### Overview
+The **@fnet/object-from-schema** project is designed to assist users in generating or updating JSON objects based on a specified JSON schema. This capability is particularly crucial when dealing with configuration files or setting up structured data that conforms to predefined formats.
 
 ### Main Purpose
-
-The purpose of **@fnet/object-from-schema** is to simplify the process of creating JSON objects, particularly when dealing with intricate schemas that may include nested objects, optional fields, default values, and conditional structures like `oneOf`. This can be particularly useful for applications requiring user-configured settings or inputs that must conform to a specific schema format.
+The primary purpose of this project is to offer an interactive way to create a JSON object that aligns with a provided schema. It achieves this through a series of user prompts that collect necessary data, ensuring that the final object adheres to predefined requirements, default values, and types. Optionally, it can also use an existing reference object as a basis, incorporating those values as defaults where applicable.
 
 ### Key Functionalities
 
-- **Interactive User Prompts:** The tool prompts users interactively to enter values for each field defined in the provided JSON schema. This ensures that users provide all necessary information in the correct format.
+1. **JSON Schema Parsing and Loading**
+   - Users can provide a JSON schema that defines the structure and constraints of the JSON object they wish to create.
+   - This schema can be loaded from various sources, including direct objects, file paths, or URLs.
 
-- **Support for Nested Objects:** Users can define schemas with nested objects. The tool will handle these nested structures seamlessly, prompting for inputs at the appropriate depth within the overall JSON structure.
+2. **Reference Object Integration**
+   - If a reference object is provided, it serves as a foundation by supplying default values where applicable, streamlining the user input process.
 
-- **Custom Attributes:** The schema can include custom attributes such as `subtype` (e.g., for password inputs) to enhance the type of user input collected. This makes the tool flexible and adaptable for various input needs.
+3. **Recursive Input Collection**
+   - Handles nested objects and complex schema constructs such as `oneOf`, which allows users to select from multiple schema options.
+   - Ensures that all required fields are addressed and validated, guiding users through the schema step-by-step.
 
-- **Default Values and Optional Fields:** The tool supports default values for fields and can handle optional fields, guiding users when a field can be skipped or when a default value will be used.
+4. **User-friendly Prompts**
+   - Utilizes interactive prompts to collect user input, automatically generating questions based on the schema's structure and any specified descriptions.
+   - Supports enhanced input types, such as distinguishing between regular text fields and secure password inputs.
 
-- **Conditional Structures (`oneOf`):** For schemas that use `oneOf` to define conditional structures, the tool lets users choose from multiple options, each with its own sub-schema, and then collects inputs according to the selected option.
+5. **Default Values and Validation**
+   - Incorporates default values specified within the schema or reference object, limiting the need for redundant user input.
+   - Validates required fields to ensure completeness and correctness of the input.
 
-### Usage Scenario
+### User Experience
+From an end-user perspective, the **@fnet/object-from-schema** tool simplifies the often complex task of creating JSON objects that conform to specific schema rules. By guiding users through a series of prompts and leveraging available default values, it minimizes error and ensures compliance with the defined structure.
 
-Imagine you need to configure an application's settings file that requires precise formatting and may include various nested configurations. Instead of manually writing this JSON file, you can use **@fnet/object-from-schema** to provide a schema. The tool will then guide you through filling out the necessary fields step-by-step, ensuring that the final JSON object adheres to the given schema. This interactive approach reduces the likelihood of errors and saves time, especially when dealing with complex configurations.
+### Significance
+This project is significant for developers and system administrators who often need to generate or update configuration and data files that must adhere to strict formats. The interactive nature of the tool reduces the likelihood of errors, enhances productivity, and ensures that the resulting JSON objects are both valid and correctly structured.
 
-In summary, **@fnet/object-from-schema** empowers users to produce valid and well-structured JSON objects by providing a user-friendly, interactive means to fill out schemas. This ensures both accuracy and ease of use, making it a valuable tool for any context requiring structured JSON data input.
+In summary, **@fnet/object-from-schema** provides an efficient, user-friendly solution for generating JSON objects based on given schemas, making it a valuable tool for anyone working extensively with JSON data and schemas.

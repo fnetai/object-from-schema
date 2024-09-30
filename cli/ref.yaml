@@ -1,0 +1,17 @@
+{
+  env: {
+    CDK_DEFAULT_ACCOUNT: 'some-account',
+    CDK_DEFAULT_REGION: 'some-region',
+    OPTIONAL_KEY_1: 'some-key1',
+    OPTIONAL_KEY_2: 'some-key2',
+    AWS_ACCESS_KEY_ID: 'some-key-id',
+    AWS_SECRET_ACCESS_KEY: 'some-access-key',
+    AWS_SESSION_TOKEN: 'some-token'
+  },
+  data: {
+    stack_name: 'some-stack-name',
+    cluster_name: 'some-cluster-name',
+    image_uri: 'some-image-uri',
+    role_name: 'some-role-name'
+  }
+}

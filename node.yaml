@@ -15,3 +15,8 @@ inputs:
     required: true
     description: The schema to use for creating object.
     alias: s
+  - name: ref
+    type: string
+    required: false
+    description: The reference to the object created before.
+    alias: r
