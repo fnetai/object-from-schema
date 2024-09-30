@@ -1,16 +1,17 @@
 name: object-from-schema
 
 npm::name: "@fnet/object-from-schema"
-s::repo.url: git+https://gitlab.com/fnetai/object-from-schema.git
+s::repo.url: https://gitlab.com/fnetai/object-from-schema.git
 
 features:
   app: false
   json: true
-  rollup:
-    iife: false
+  iife: false
+  s::cli.extend: false
 
 inputs:
   - name: schema
     type: string
     required: true
     description: The schema to use for creating object.
+    alias: s

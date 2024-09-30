@@ -1,27 +1,38 @@
 # @fnet/object-from-schema
 
-The **@fnet/object-from-schema** project is a functional utility designed to generate a JSON object based on the parameters defined in a provided JSON schema. The utility, interestingly, supports custom attributes as well, like `subtype`, which can be used for enhanced input types.
+This project is designed to **generate a JSON object based on a provided JSON schema**, leveraging **custom attributes** to enhance the user input experience. The primary functionality revolves around a single asynchronous function which prompts the user for inputs in an interactive manner, ensuring that the final JSON object conforms to the provided schema. Below, we explain the main features and capabilities of the project from an end-user's perspective.
 
-## Functionality
+### Main Features
 
-The main function of the project takes a JSON schema as an argument and then *prompts the user* to input the values based on the schema. The schema can either be a direct object or a URL/local file path, which is then loaded parsed accordingly. The user prompt supports enhanced input types where users can input their responses. If the schema includes required fields, these are highlighted for the user. It also has provisions for setting default values and indicates optional fields where input is not mandatory. 
+1. **Custom Attribute Handling**:
+    - The system not only respects standard JSON schema attributes but also supports custom attributes such as `subtype` to provide specialized input types, for instance, password fields.
 
-Apart from the main functionality, @fnet/object-from-schema includes a few other extensions. 
+2. **Dynamic Input Prompts**:
+    - Through a series of prompts, the user is asked to input the required data. Depending on the schema, different types of inputs (like text and password) are supported. This interaction is facilitated by an intuitive user-interface managed by prompts.
 
-### Object Inputs
+3. **Support for Nested Objects**:
+    - If the schema includes nested objects, the function handles these by recursively prompting for the inner object's properties, ensuring comprehensive data collection.
 
-If the value type in the JSON schema is recognized as an object, it is sent back to run through the collectInputsForSchema function again. This allows for the generation of nested objects.
+4. **Handling Conditional Schemas**:
+    - Supports schemas with `oneOf` conditions, allowing users to choose among different schema options. Based on the user's selection, the appropriate subsequent inputs are requested.
 
-### SubTypes
+5. **Default Values and Validation**:
+    - The prompts respect default values defined in the schema and validate required fields, ensuring that all mandatory information is collected before generating the final JSON object.
 
-A specific attribute `subtype` is checked when reading each property of the object. If this is set to 'password', the input type in the prompt for that field will become a password field, which conceals characters input by the user for that particular property.
+### Enhanced Schema Loading
 
-### Process OneOf
+- **Flexible Input Sources**:
+    - The project allows the schema to be provided directly as an object or through a string that could be a file path or URL. This flexibility makes it easy to integrate the schema definition from various sources.
+  
+- **YAML/JSON Support**:
+    - The function to load the schema can parse both YAML and JSON formats, making it versatile in handling different schema definition styles.
 
-An intermediary function processes `oneOf` instances in the schema. If a schema option from `oneOf` is selected, it's treated as the new schema, and its required fields and other properties are added to the generated object.
+### User Workflow
 
-### Load Schema
+1. **Provide Schema**: The user provides a JSON schema, either as a direct JavaScript object or a string pointing to a file or URL where the schema is defined.
+2. **Interactive Prompts**: Based on the schema, the user is prompted to input values. Prompts are dynamically generated to match the schema's requirements, including any custom subtype attributes.
+3. **Generate JSON Object**: The user's inputs are collected and compiled into a JSON object that adheres to the supplied schema.
 
-This function is used to check whether the schema provided is a direct object, URL, or a local file path. If it is an object, it gets returned outright. If it is a URL or file path, the content from the source is loaded, parsed into a schema, and then returned. However, if the type of source is neither an object nor a string (URL/file-path), an error is thrown.
+### Significance
 
-**In summary**, @fnet/object-from-schema is a comprehensive JSON object generator utility that is capable of accepting a variety of schemas, supports custom attributes for enhanced input types, and actively prompts user input. This project simplifies the process of generating JSON objects based on pre-defined schemas, saving time and ensuring precision.
+This project significantly simplifies the process of generating valid JSON objects from schemas, making it especially useful for end-users who need to input structured data without manually doing so directly in JSON format. With enhanced input types and interactive guidance, it ensures that the final output is both accurate and complete, aligned with the specified schema.
