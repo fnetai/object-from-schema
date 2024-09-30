@@ -4,4 +4,4 @@ targets:
     params:
       bin: fnet-object-from-schema
       name: "@fnet/object-from-schema"
-      version: 0.1.6
+      version: 0.1.7
