@@ -34,7 +34,7 @@ export default async ({ schema, ref }) => {
 /**
  * Recursively collects user inputs based on the provided schema.
  * Supports nested objects, default values, optional fields, and oneOf.
- * Uses `ref` values if provided for default inputs.
+ * Uses `ref` values if provided for default inputs. If the value is `undefined`, it will return `null`.
  * 
  * @param {Object} schema - JSON Schema object to base the prompts on.
  * @param {string} path - Current path in the schema (for nested objects).
@@ -49,6 +49,9 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
   if (schema.properties) {
     for (const [key, value] of Object.entries(schema.properties)) {
       obj[key] = await processSchemaProperty(key, value, path, requiredFields, obj[key]);
+      if (obj[key] === undefined) {
+        obj[key] = null;  // Convert undefined to null
+      }
     }
   }
 
@@ -62,6 +65,7 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
 
   return obj;
 }
+
 
 /**
  * Process a single schema property and collect the corresponding user input.
