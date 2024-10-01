@@ -8,11 +8,12 @@ import { Document, isScalar, isPair } from 'yaml';
  * The result is returned as a YAML string with comments.
  * 
  * @param {Object} args - The arguments for the function.
- * @param {Object} args.schema - The JSON schema to base the user prompts on.
+ * @param {string|Object} args.schema - The JSON schema to base the user prompts on.
  * @param {string|Object} [args.ref] - Optional. A reference object or file path/URL to use for default values.
+ * @param {string} [args.format="json"] - Optional. The format of the output. Can be "json", "yaml", or "all".
  * @returns {Promise<string>} The generated or revised YAML document as a string.
  */
-export default async ({ schema, ref, format = "parsed" }) => {
+export default async ({ schema, ref, format = "json" }) => {
   // Load the schema
   schema = await loadSchema(schema);
 
