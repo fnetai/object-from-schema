@@ -1,0 +1,23 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type: object
+properties:
+  schema:
+    oneOf:
+      - type: object
+      - type: string
+    description: The JSON schema to base the user prompts on. It can be an object or a string pointing to a file or URL.
+  ref:
+    oneOf:
+      - type: object
+      - type: string
+    description: Optional reference object or file path/URL to use for default values.
+  format:
+    type: string
+    description: Optional output format. Can be "json", "yaml", or "all".
+    default: json
+    enum:
+      - json
+      - yaml
+      - all
+required:
+  - schema

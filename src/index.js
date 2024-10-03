@@ -14,6 +14,7 @@ import { Document, isScalar, isPair } from 'yaml';
  * @returns {Promise<string>} The generated or revised YAML document as a string.
  */
 export default async ({ schema, ref, format = "json" }) => {
+  
   // Load the schema
   schema = await loadSchema(schema);
 
