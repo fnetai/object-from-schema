@@ -5,6 +5,7 @@ npm::author: "Gultekin Boyraz <gultekinboyraz@gmail.com>"
 s::repo.url: https://gitlab.com/fnetai/object-from-schema.git
 
 features:
+  dts: true
   app: false
   json: true
   iife: false
