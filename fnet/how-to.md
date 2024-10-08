@@ -1,10 +1,12 @@
-# Developer Guide: `@fnet/object-from-schema`
+# Developer Guide for `@fnet/object-from-schema`
 
-## 1. Overview
-The `@fnet/object-from-schema` library is designed to facilitate the creation of objects from JSON schemas with additional support for custom input types through user prompts. The core functionality allows developers to generate YAML or JSON outputs based on a schema, with the capability to incorporate default values from a reference object. The primary exported function, `index`, is designed to handle nested structures, optional fields, and the `oneOf` schema directive with support for commenting in YAML outputs.
+## Overview
 
-## 2. Installation
-To install the `@fnet/object-from-schema` library, use npm or yarn:
+The `@fnet/object-from-schema` library simplifies the generation of objects adhering to a specified JSON Schema. Its main purpose is to create YAML or JSON formatted outputs by guiding users through schema-based inputs, automatically incorporating predefined defaults or existing references. This is particularly useful for generating configuration files or data entry forms governed by a schema, without manually inputting every detail.
+
+## Installation
+
+To install the library, use either npm or yarn:
 
 ```bash
 npm install @fnet/object-from-schema
@@ -16,87 +18,109 @@ or
 yarn add @fnet/object-from-schema
 ```
 
-## 3. Usage
-The main entry point for using the `@fnet/object-from-schema` library is through the `index` function. This function takes a schema, an optional reference object, and an output format to generate a structured result based on user inputs, as shown below:
+## Usage
+
+The core function of the `@fnet/object-from-schema` library is `index`, which enables you to generate an object formatted as JSON or YAML from a given JSON Schema. You can also include default values through a reference object.
+
+### Example Usage
+
+First, import the library in your JavaScript file:
 
 ```javascript
-import generateObject from '@fnet/object-from-schema';
-
-const schema = {
-  type: "object",
-  properties: {
-    name: { type: "string", description: "Enter your name", default: "John Doe" },
-    age: { type: "integer", description: "Enter your age" },
-  },
-  required: ["name"]
-};
-
-(async () => {
-  const yamlOutput = await generateObject({
-    schema: schema,
-    format: "yaml"  // Choose between 'json', 'yaml', or 'all'
-  });
-
-  console.log(yamlOutput);
-})();
+import objectFromSchema from '@fnet/object-from-schema';
 ```
 
-## 4. Examples
+#### Basic Example
 
-### Basic Example
-Given a simple schema, generate an object:
+Suppose you have a JSON schema and want to generate a configuration file in YAML format:
 
 ```javascript
-import generateObject from '@fnet/object-from-schema';
-
 const schema = {
   type: "object",
   properties: {
-    username: { type: "string", description: "Enter your username" },
-    password: { type: "string", description: "Enter your password" },
-    newsletter: { type: "boolean", description: "Subscribe to newsletter?", default: true }
+    name: { type: "string", description: "Your name" },
+    age: { type: "number", description: "Your age", default: 30 },
+    email: { type: "string", description: "Your email address" }
   },
-  required: ["username", "password"]
+  required: ["name", "email"]
 };
 
-(async () => {
-  const output = await generateObject({
-    schema: schema
+// Call the function with the schema, optional ref object, and desired format
+objectFromSchema({ schema, format: "yaml" })
+  .then(yamlOutput => {
+    console.log(yamlOutput);
+  })
+  .catch(error => {
+    console.error('Error creating object from schema:', error);
   });
-
-  console.log(output); // JS object in JSON format
-})();
 ```
 
-### Using a Reference Object
-You can provide default values using a reference object:
+#### With Reference Object
+
+You can also use an existing reference to prepopulate some of the fields:
 
 ```javascript
-import generateObject from '@fnet/object-from-schema';
-
-const schema = {
-  type: "object",
-  properties: {
-    email: { type: "string", description: "Enter your email" },
-    notifications: { type: "boolean", description: "Enable notifications?", default: false }
-  },
-  required: ["email"]
-};
-
 const ref = {
-  email: "user@example.com"
+  name: "John Doe",
+  email: "john.doe@example.com"
 };
 
-(async () => {
-  const yamlOutput = await generateObject({
-    schema: schema,
-    ref: ref,
-    format: "yaml"
+// Generate YAML output with reference values
+objectFromSchema({ schema, ref, format: "yaml" })
+  .then(yamlOutput => {
+    console.log(yamlOutput);
+  })
+  .catch(error => {
+    console.error('Error creating object from schema:', error);
   });
-
-  console.log(yamlOutput); // YAML with default from ref
-})();
 ```
 
-## 5. Acknowledgement
-We acknowledge the developers and contributors of the underlying libraries used in this project, including `yaml`, which handles YAML manipulation and parsing, and Enquirer for prompt management. Their contributions are foundational for the functionality provided in this library.
+This will prompt for missing or optional fields not filled by the ref object.
+
+## Examples
+
+### JSON Output
+
+Generate an object in JSON format:
+
+```javascript
+objectFromSchema({ schema, format: "json" })
+  .then(jsonOutput => {
+    console.log(jsonOutput);
+  });
+```
+
+### Handling `oneOf` and Nested Objects
+
+The function can manage nested properties and schemas with `oneOf`:
+
+```javascript
+const complexSchema = {
+  type: "object",
+  properties: {
+    address: {
+      type: "object",
+      properties: {
+        street: { type: "string", description: "Street address" },
+        city: { type: "string", description: "City" }
+      }
+    },
+    contact: {
+      oneOf: [
+        { properties: { phone: { type: "string", description: "Phone number" }}},
+        { properties: { email: { type: "string", description: "Email address" }}}
+      ]
+    }
+  }
+};
+
+// Use the schema
+objectFromSchema({ schema: complexSchema, format: "yaml" })
+  .then(yamlOutput => {
+    console.log(yamlOutput);
+  });
+```
+
+## Acknowledgement
+
+This library does not require specific acknowledgements but was developed using well-established JavaScript practices and libraries for YAML manipulation and user prompting.

@@ -3,13 +3,12 @@ type: object
 properties:
   schema:
     type: ["string", "object"]
-    description: The JSON schema to base the user prompts on.
+    description: "The JSON schema to base the user prompts on."
   ref:
     type: ["string", "object"]
-    description: A reference object or file path/URL to use for default values.
+    description: "Optional reference object or file path/URL to use for default values."
   format:
     type: string
-    description: The format of the output. Can be "json", "yaml", or "all".
-    default: json
-required:
-  - schema
+    enum: ["json", "yaml", "all"]
+    default: "json"
+    description: "The format of the output. Can be 'json', 'yaml', or 'all'."

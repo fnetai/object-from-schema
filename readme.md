@@ -1,21 +1,19 @@
 # @fnet/object-from-schema
 
-## Introduction
-
-The `@fnet/object-from-schema` project is designed to assist users in generating YAML-formatted objects from a JSON schema. This tool is handy when you need to create structured data files with ease, especially if you want to include default values or use existing data as a reference. By guiding users through a series of prompts, the tool helps in crafting documents with detailed comments reflecting schema properties.
+This project provides a utility for generating structured YAML documents from JSON schemas. It is designed to enhance data input processes by leveraging schemas to prompt users for input, allowing for the creation or updating of YAML files that are well-structured and documented with comments. Users can also provide reference objects to pre-fill values, making the data entry process more efficient.
 
 ## How It Works
 
-At its core, the project takes a JSON schema and optionally a reference object. It then engages the user through prompts based on the schema to gather input, thereby building the desired object. These inputs are collected recursively, allowing support for nested structures and complex conditions within the schema. The final output is a YAML document, complete with comments derived from the schema's descriptions and default values.
+The utility takes a JSON schema and optionally a reference object, which contains default values. Based on the schema, it prompts users to input data for each schema property in an interactive manner, using various input types like text, numbers, selects, and others. It accommodates optional and required fields and provides default values where applicable. Once the data is captured, it converts it into a YAML document, completing the process by ensuring the YAML file is enriched with comments derived from the schema's descriptions.
 
 ## Key Features
 
-- **Schema-Based Input:** Users provide inputs via prompts tailored by the JSON schema, ensuring relevant and accurate data entry.
-- **Support for Default Values:** If available, default values from a reference object or the schema itself can automatically populate fields, which can save time.
-- **Recursive Structure Handling:** The tool handles nested objects and complex conditions, like `oneOf`, within schemas.
-- **Multiple Output Formats:** Users can choose to export their data in `json`, `yaml`, or both formats, according to their needs.
-- **Commented YAML Output:** Generated YAML includes comments that describe each field, aiding in understanding and future edits.
+- **Interactive Prompts**: Uses intuitive prompts based on schema definitions to guide users through data entry.
+- **Flexible Input Handling**: Handles different data types and supports schema features like `oneOf` and nested objects.
+- **Reference and Defaults**: Allows using pre-existing objects to supply default values, making data entry faster.
+- **Multi-Format Support**: Outputs generated data in JSON, YAML, or both formats depending on user preference.
+- **Schema-Based Comments**: Automatically includes comments in YAML from schema descriptions for better documentation.
 
 ## Conclusion
 
-`@fnet/object-from-schema` is beneficial for anyone needing to create well-structured YAML or JSON documents based on a predefined schema. By simplifying the data entry process and supporting detailed documentation through comments, it provides an efficient solution for working with structured data.
+This utility simplifies the process of generating and managing YAML documents using JSON schemas. It ensures that the data collected is consistent with the schema specifications and makes the input process both flexible and user-friendly. Whether updating existing data or creating new YAML documents, this tool offers a straightforward approach that includes built-in documentation support.
