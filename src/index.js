@@ -46,7 +46,7 @@ export default async ({ schema, ref, format = "json" }) => {
 
 /**
  * Recursively collects user inputs based on the provided schema.
- * Supports nested objects, default values, optional fields, oneOf, anyOf, and allOf.
+ * Supports nested objects, default values, optional fields, oneOf, anyOf, allOf.
  * Uses `ref` values if provided for default inputs. If the value is `undefined`, it will return `null`.
  * 
  * @param {Object} schema - JSON Schema object to base the prompts on.
@@ -61,7 +61,7 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
   // Process schema properties
   if (schema.properties) {
     for (const [key, value] of Object.entries(schema.properties)) {
-      obj[key] = await processSchemaProperty(key, value, path, requiredFields, obj[key]);
+      obj[key] = await processSchemaProperty(key, value, path, requiredFields, obj[key], schema);
       if (obj[key] === undefined) {
         obj[key] = null;  // Convert undefined to null
       }
@@ -96,22 +96,159 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
 }
 
 /**
+ * Constructs a YAML document from the provided object and schema.
+ * Adds comments recursively based on the schema's `description` and `default` values.
+ * 
+ * @param {Object} obj - The object to convert to a YAML document.
+ * @param {Object} schema - The schema to use for adding comments to the YAML.
+ * @returns {Document} The constructed YAML document.
+ */
+function constructYamlDocument(obj, schema) {
+  const yamlDoc = new Document(obj);
+
+  // Recursive helper function to add comments
+  function addComments(node, schemaNode) {
+    if (!schemaNode || typeof schemaNode !== 'object') return;
+
+    if (schemaNode.properties) {
+      for (const [key, value] of Object.entries(schemaNode.properties)) {
+        // Find the pair (key-value) node in the YAML document
+        const pair = node.items.find((item) => isPair(item) && item.key.value === key);
+
+        if (pair) {
+          // Add description as a comment before the key
+          if (value.description) {
+            pair.key.commentBefore = value.description;
+          }
+
+          // Add default value as a comment to the value node
+          if (value.default !== undefined && isScalar(pair.value)) {
+            pair.value.comment = `Default: ${value.default}`;
+          }
+
+          // Recursively handle nested objects
+          if (value.type === 'object' && pair.value) {
+            addComments(pair.value, value);
+          }
+        }
+      }
+    }
+  }
+
+  // Start recursion
+  addComments(yamlDoc.contents, schema);
+
+  return yamlDoc;
+}
+
+/**
+ * Function to determine the Enquirer prompt type based on JSON Schema's type and subtype.
+ *
+ * @param {string} type - JSON Schema property 'type'.
+ * @param {string} [subtype] - Optional custom 'subtype' for more specific prompt.
+ * @returns {string} The Enquirer prompt type.
+ */
+function getPromptType(type, subtype) {
+  // If subtype is provided, prioritize it
+  if (subtype) {
+    switch (subtype) {
+      case 'password':
+        return 'password'; // Secure input
+      case 'autocomplete':
+        return 'autocomplete'; // Autocomplete for lists
+      case 'multiselect':
+        return 'multiselect'; // Allow multiple selections
+      case 'select':
+        return 'select'; // Single select from list
+      // Add more subtypes as needed
+      default:
+        console.warn(`Unknown subtype: ${subtype}, falling back to default type.`);
+        break;
+    }
+  }
+
+  // Map JSON Schema 'type' to Enquirer prompt types
+  switch (type) {
+    case 'string':
+      return 'input'; // Default string input
+    case 'number':
+    case 'integer':
+      return 'numeral'; // Number input
+    case 'boolean':
+      return 'confirm'; // Yes/No confirmation
+    case 'array':
+      return 'multiselect'; // Multiple choice for arrays
+    case 'object':
+      return 'form'; // Object input, can be a form
+    default:
+      console.warn(`Unknown JSON Schema type: ${type}, falling back to 'input'.`);
+      return 'input'; // Fallback to 'input' for unknown types
+  }
+}
+
+/**
+ * Loads a schema or reference object from a file path, URL, or directly from an object.
+ * 
+ * @param {string|Object} source - The source of the schema or ref object.
+ * @returns {Promise<Object>} The loaded and parsed object.
+ */
+async function loadSchema(source) {
+  if (typeof source === 'object') {
+    return source;  // Direct object, return as is
+  }
+
+  if (typeof source === 'string') {
+    try {
+      const { parsed } = await fnetYaml({ file: source });
+      return parsed;
+    } catch (error) {
+      console.error(`Error loading schema from ${source}:`, error);
+      throw error;
+    }
+  }
+
+  throw new Error('Unsupported schema format');
+}
+
+/**
+ * Loads a reference object from a file path, URL, or directly from an object.
+ * This is similar to `loadSchema` but for the `ref` object.
+ * 
+ * @param {string|Object} source - The source of the reference object.
+ * @returns {Promise<Object>} The loaded and parsed reference object.
+ */
+async function loadRef(source) {
+  return await loadSchema(source);  // For simplicity, we use the same loading logic as for schemas
+}
+
+/**
  * Process a single schema property and collect the corresponding user input.
  * Uses values from `refObject` as defaults if available.
  * Handles `oneOf`, `anyOf`, and `allOf` if present in the value.
+ * Handles `$ref` to fetch references from `$defs`.
  * 
  * @param {string} key - Property key in the schema.
  * @param {Object} value - Schema property object.
  * @param {string} path - Current path in the schema (for nested objects).
  * @param {Array<string>} requiredFields - List of required fields for the current schema.
  * @param {any} existingValue - The value from the `refObject` to be used as default (if available).
+ * @param {Object} rootSchema - The root schema to resolve $refs.
  * @returns {Promise<any>} The collected or defaulted user input for the property.
  */
-async function processSchemaProperty(key, value, path, requiredFields, existingValue) {
+async function processSchemaProperty(key, value, path, requiredFields, existingValue, rootSchema) {
   const fullPath = `${path}${key}`;
   const isRequired = requiredFields.includes(key);
   const defaultValue = value.default;
   const hasDefault = defaultValue !== undefined;
+
+  // If the property has a $ref, resolve it from $defs in the root schema
+  if (value.$ref) {
+    const refPath = value.$ref.replace('#/$defs/', '');
+    value = rootSchema.$defs[refPath];
+    if (!value) {
+      throw new Error(`Reference ${value.$ref} not found in $defs.`);
+    }
+  }
 
   // If existingValue is provided, use it as the initial value
   const initialValue = existingValue !== undefined ? existingValue : (hasDefault ? defaultValue : undefined);
@@ -249,129 +386,3 @@ async function processAnyOf(schema, path, refObject) {
 
   return collectedInputs;
 }
-
-/**
- * Constructs a YAML document from the provided object and schema.
- * Adds comments recursively based on the schema's `description` and `default` values.
- * 
- * @param {Object} obj - The object to convert to a YAML document.
- * @param {Object} schema - The schema to use for adding comments to the YAML.
- * @returns {Document} The constructed YAML document.
- */
-function constructYamlDocument(obj, schema) {
-  const yamlDoc = new Document(obj);
-
-  // Recursive helper function to add comments
-  function addComments(node, schemaNode) {
-    if (!schemaNode || typeof schemaNode !== 'object') return;
-
-    if (schemaNode.properties) {
-      for (const [key, value] of Object.entries(schemaNode.properties)) {
-        // Find the pair (key-value) node in the YAML document
-        const pair = node.items.find((item) => isPair(item) && item.key.value === key);
-
-        if (pair) {
-          // Add description as a comment before the key
-          if (value.description) {
-            pair.key.commentBefore = value.description;
-          }
-
-          // Add default value as a comment to the value node
-          if (value.default !== undefined && isScalar(pair.value)) {
-            pair.value.comment = `Default: ${value.default}`;
-          }
-
-          // Recursively handle nested objects
-          if (value.type === 'object' && pair.value) {
-            addComments(pair.value, value);
-          }
-        }
-      }
-    }
-  }
-
-  // Start recursion
-  addComments(yamlDoc.contents, schema);
-
-  return yamlDoc;
-}
-
-/**
- * Function to determine the Enquirer prompt type based on JSON Schema's type and subtype.
- *
- * @param {string} type - JSON Schema property 'type'.
- * @param {string} [subtype] - Optional custom 'subtype' for more specific prompt.
- * @returns {string} The Enquirer prompt type.
- */
-function getPromptType(type, subtype) {
-  // If subtype is provided, prioritize it
-  if (subtype) {
-    switch (subtype) {
-      case 'password':
-        return 'password'; // Secure input
-      case 'autocomplete':
-        return 'autocomplete'; // Autocomplete for lists
-      case 'multiselect':
-        return 'multiselect'; // Allow multiple selections
-      case 'select':
-        return 'select'; // Single select from list
-      // Add more subtypes as needed
-      default:
-        console.warn(`Unknown subtype: ${subtype}, falling back to default type.`);
-        break;
-    }
-  }
-
-  // Map JSON Schema 'type' to Enquirer prompt types
-  switch (type) {
-    case 'string':
-      return 'input'; // Default string input
-    case 'number':
-    case 'integer':
-      return 'numeral'; // Number input
-    case 'boolean':
-      return 'confirm'; // Yes/No confirmation
-    case 'array':
-      return 'multiselect'; // Multiple choice for arrays
-    case 'object':
-      return 'form'; // Object input, can be a form
-    default:
-      console.warn(`Unknown JSON Schema type: ${type}, falling back to 'input'.`);
-      return 'input'; // Fallback to 'input' for unknown types
-  }
-}
-
-/**
- * Loads a schema or reference object from a file path, URL, or directly from an object.
- * 
- * @param {string|Object} source - The source of the schema or ref object.
- * @returns {Promise<Object>} The loaded and parsed object.
- */
-async function loadSchema(source) {
-  if (typeof source === 'object') {
-    return source;  // Direct object, return as is
-  }
-
-  if (typeof source === 'string') {
-    try {
-      const { parsed } = await fnetYaml({ file: source });
-      return parsed;
-    } catch (error) {
-      console.error(`Error loading schema from ${source}:`, error);
-      throw error;
-    }
-  }
-
-  throw new Error('Unsupported schema format');
-}
-
-/**
- * Loads a reference object from a file path, URL, or directly from an object.
- * This is similar to `loadSchema` but for the `ref` object.
- * 
- * @param {string|Object} source - The source of the reference object.
- * @returns {Promise<Object>} The loaded and parsed reference object.
- */
-async function loadRef(source) {
-  return await loadSchema(source);  // For simplicity, we use the same loading logic as for schemas
-}       
