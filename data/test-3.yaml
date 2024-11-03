@@ -1,0 +1,14 @@
+type: object
+properties:
+  identification:
+    anyOf:
+      - type: object
+        properties:
+          passport:
+            type: string
+            description: "Passport number"
+      - type: object
+        properties:
+          idCard:
+            type: string
+            description: "ID card number"

@@ -1,0 +1,12 @@
+type: object
+allOf:
+  - properties:
+      name:
+        type: string
+        description: "Your full name"
+    required: ["name"]
+  - properties:
+      age:
+        type: integer
+        description: "Your age"
+    required: ["age"]

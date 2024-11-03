@@ -14,7 +14,7 @@ import { Document, isScalar, isPair } from 'yaml';
  * @returns {Promise<string>} The generated or revised YAML document as a string.
  */
 export default async ({ schema, ref, format = "json" }) => {
-  
+
   // Load the schema
   schema = await loadSchema(schema);
 
@@ -43,9 +43,10 @@ export default async ({ schema, ref, format = "json" }) => {
   }
   else throw new Error('Invalid format provided');
 };
+
 /**
  * Recursively collects user inputs based on the provided schema.
- * Supports nested objects, default values, optional fields, and oneOf.
+ * Supports nested objects, default values, optional fields, oneOf, anyOf, and allOf.
  * Uses `ref` values if provided for default inputs. If the value is `undefined`, it will return `null`.
  * 
  * @param {Object} schema - JSON Schema object to base the prompts on.
@@ -75,12 +76,29 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
     }
   }
 
+  // Process schema anyOf
+  if (schema.anyOf) {
+    const selectedAnyOf = await processAnyOf(schema, path, obj);
+    if (selectedAnyOf) {
+      Object.assign(obj, selectedAnyOf);
+    }
+  }
+
+  // Process schema allOf
+  if (schema.allOf) {
+    for (const subSchema of schema.allOf) {
+      const collectedSubSchema = await collectInputsForSchema(subSchema, path, subSchema.required || [], obj);
+      Object.assign(obj, collectedSubSchema);
+    }
+  }
+
   return obj;
 }
 
 /**
  * Process a single schema property and collect the corresponding user input.
  * Uses values from `refObject` as defaults if available.
+ * Handles `oneOf`, `anyOf`, and `allOf` if present in the value.
  * 
  * @param {string} key - Property key in the schema.
  * @param {Object} value - Schema property object.
@@ -104,6 +122,26 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
     return await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields, existingValue || {});
   }
 
+  // Handle oneOf in value
+  if (value.oneOf) {
+    return await processOneOf(value, path, existingValue || {});
+  }
+
+  // Handle anyOf in value
+  if (value.anyOf) {
+    return await processAnyOf(value, path, existingValue || {});
+  }
+
+  // Handle allOf in value
+  if (value.allOf) {
+    let combinedResult = {};
+    for (const subSchema of value.allOf) {
+      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {});
+      Object.assign(combinedResult, collectedSubSchema);
+    }
+    return combinedResult;
+  }
+
   const promptType = getPromptType(value.type, value.subtype);
 
   // Handle primitive types
@@ -113,7 +151,15 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
       name: key,
       message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
       initial: initialValue,
-      validate: (input) => (isRequired && !input.trim()) ? 'This field is required.' : true,
+      validate: (input) => {
+        if (isRequired && (input === null || input === undefined || input === '')) {
+          return 'This field is required.';
+        }
+        if (typeof input === 'string' && isRequired && input.trim() === '') {
+          return 'This field is required.';
+        }
+        return true;
+      },
     }
   ]);
 
@@ -149,8 +195,8 @@ async function processOneOf(schema, path, refObject) {
     }
   ]);
 
-  // Find the selected choice and validate it
-  const selectedChoice = choices.find(w => w.name === selectedOption || w.value === selectedOption);
+  // Find the selected choice and validate it using the name or value
+  const selectedChoice = choices.find(choice => choice.value === selectedOption || choice.name === selectedOption);
 
   if (!selectedChoice) {
     throw new Error('Selected option does not match any available options.');
@@ -159,6 +205,49 @@ async function processOneOf(schema, path, refObject) {
   const selectedSchema = selectedChoice.schema;
   const nextRequiredFields = selectedSchema.required || [];
   return await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject);
+}
+
+/**
+ * Process `anyOf` in the schema, allowing the user to select multiple options and collect inputs for the selected schemas.
+ * Supports the use of a `ref` object for defaults and constructs the YAML document with comments.
+ * 
+ * @param {Object} schema - The schema object containing `anyOf`.
+ * @param {string} path - The current path in the schema (for nested objects).
+ * @param {Object} refObject - The reference object for defaults (if available).
+ * @returns {Promise<Object>} The collected input for the selected options.
+ */
+async function processAnyOf(schema, path, refObject) {
+  const choices = schema.anyOf.map((option, index) => {
+    const propertiesHint = Object.keys(option.properties || {}).join(', ');
+    return {
+      name: `Option ${index + 1} (${propertiesHint})`,
+      value: index,
+      description: option.description || `Option ${index + 1} with properties: ${propertiesHint}`,
+      schema: option,
+    };
+  });
+
+  const { selectedOptions } = await fnetPrompt([
+    {
+      type: 'multiselect',
+      name: 'selectedOptions',
+      message: 'Choose the options that best fit:',
+      choices,
+    }
+  ]);
+
+  let collectedInputs = {};
+  for (const selectedIndex of selectedOptions) {
+    const selectedChoice = choices.find(choice => choice.value === selectedIndex || choice.name === selectedIndex);
+    if (selectedChoice) {
+      const selectedSchema = selectedChoice.schema;
+      const nextRequiredFields = selectedSchema.required || [];
+      const collectedInput = await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject);
+      Object.assign(collectedInputs, collectedInput);
+    }
+  }
+
+  return collectedInputs;
 }
 
 /**
@@ -285,4 +374,4 @@ async function loadSchema(source) {
  */
 async function loadRef(source) {
   return await loadSchema(source);  // For simplicity, we use the same loading logic as for schemas
-}
+}       
