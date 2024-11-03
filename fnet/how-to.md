@@ -1,12 +1,10 @@
-# Developer Guide for @fnet/object-from-schema
+# @fnet/object-from-schema Developer Guide
 
 ## Overview
-
-The `@fnet/object-from-schema` library assists developers in generating YAML documents based on a provided JSON schema. This tool enables automatic population of a YAML structure by leveraging user inputs, with support for default values and structured prompts based on schema definitions like `oneOf`, `anyOf`, and `allOf`. The library also supports optional customization of input types via schema attributes.
+The `@fnet/object-from-schema` library is designed for developers who need to generate YAML or JSON formatted objects from a given JSON schema. This library simplifies the process by leveraging user prompts for input values and supports complex schema features such as `oneOf`, `anyOf`, and `allOf`, along with the ability to use default values from reference objects.
 
 ## Installation
-
-To install the `@fnet/object-from-schema` library, use either npm or yarn:
+To install the library, use either npm or yarn:
 
 ```bash
 npm install @fnet/object-from-schema
@@ -19,77 +17,98 @@ yarn add @fnet/object-from-schema
 ```
 
 ## Usage
-
-This library centers around an asynchronous function that processes a JSON schema to produce structured outputs. The outputs can be formatted as YAML, JSON, or both.
+Below is a step-by-step guide on using `@fnet/object-from-schema` to generate a YAML or JSON object based on a provided JSON schema.
 
 ### Basic Example
-
-Here is a step-by-step guide to using `@fnet/object-from-schema`:
+To generate an object from a schema, you can call the main function exported by the library. Here’s a simple use case:
 
 ```javascript
 import objectFromSchema from '@fnet/object-from-schema';
 
-// Define a sample JSON schema
 const schema = {
-  type: "object",
+  type: 'object',
   properties: {
-    name: {
-      type: "string",
-      description: "Your full name"
-    },
-    age: {
-      type: "integer",
-      description: "Your age"
-    },
-    subscribe: {
-      type: "boolean",
-      description: "Subscribe to newsletter?"
-    }
+    name: { type: 'string', description: 'Name of the person' },
+    age: { type: 'number', description: 'Age of the person' },
   },
-  required: ["name", "age"]
+  required: ['name']
 };
 
-async function generateObject() {
-  try {
-    const result = await objectFromSchema({
-      schema,
-      format: "yaml" // Output format can be "json", "yaml", or "all"
-    });
-    console.log(result);
-  } catch (error) {
-    console.error("Error generating object:", error);
-  }
-}
+const ref = {
+  name: 'John Doe'
+};
 
-generateObject();
+(async () => {
+  const result = await objectFromSchema({ schema, ref, format: 'yaml' });
+  console.log(result); // Outputs a YAML string with comments
+})();
 ```
 
-### Advanced Usage
-
-The function allows using a `ref` object to set default values for the schema properties, making it easy to revise existing configurations. Here's how you might use this feature:
+### Using a Reference Object
+The function can accept a reference object that provides default values for the schema properties, allowing easy overriding and default value usages:
 
 ```javascript
-const refObject = {
-  name: "John Doe",
-  age: 30,
-  subscribe: false
+const ref = {
+  name: 'Alice'
 };
 
-async function generateWithDefaults() {
-  const result = await objectFromSchema({
-    schema,
-    ref: refObject, // Provide the reference object for defaults
-    format: "json"
-  });
-
-  console.log("Generated Object:", result);
-}
-
-generateWithDefaults();
+const result = await objectFromSchema({ schema, ref, format: 'json' });
+console.log(result); // Outputs a JSON string with default values applied
 ```
 
-The library seamlessly facilitates generating schema-driven objects with options to match specific nested and complex schema requirements.
+### Output Formats
+The library supports different output formats through the `format` option:
+- `json`: Returns the result in JSON format.
+- `yaml`: Returns the result in YAML format.
+- `all`: Returns both formats.
+
+```javascript
+const result = await objectFromSchema({ schema, format: 'all' });
+console.log(result.json); // JSON format output
+console.log(result.yaml); // YAML format output
+```
+
+## Examples
+
+### Example with `oneOf`
+
+```javascript
+const schemaWithOneOf = {
+  type: 'object',
+  oneOf: [
+    {
+      properties: {
+        type: { const: 'student' },
+        grade: { type: 'number', description: 'Grade of the student' }
+      },
+    },
+    {
+      properties: {
+        type: { const: 'teacher' },
+        subject: { type: 'string', description: 'Subject taught by the teacher' }
+      },
+    },
+  ],
+};
+
+const result = await objectFromSchema({ schema: schemaWithOneOf, format: 'yaml' });
+console.log(result); // Outputs YAML with the selected option
+```
+
+### Example with `anyOf`
+
+```javascript
+const schemaWithAnyOf = {
+  type: 'object',
+  anyOf: [
+    { properties: { skill: { type: 'string', description: 'A skill' } } },
+    { properties: { hobby: { type: 'string', description: 'A hobby' } } }
+  ],
+};
+
+const result = await objectFromSchema({ schema: schemaWithAnyOf, format: 'json' });
+console.log(result); // Outputs JSON with multiple selected options
+```
 
 ## Acknowledgement
-
-Special thanks to the open-source community whose contributions help simplify schema-driven object generation.
+This library makes use of the `yaml` library to construct YAML documents. Many thanks to the developers of the `yaml` package for their contributions to simplifying YAML manipulations in JavaScript.
