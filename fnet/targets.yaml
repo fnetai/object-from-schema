@@ -1,7 +1,7 @@
 npm:
   type: npm
   enabled: true
-  version: 0.1.18
+  version: 0.1.19
   params:
     bin: fnet-object-from-schema
     name: "@fnet/object-from-schema"
