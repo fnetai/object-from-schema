@@ -14,7 +14,7 @@ import { Document, isScalar, isPair } from 'yaml';
  * @returns {Promise<string>} The generated or revised YAML document as a string.
  */
 export default async ({ schema, ref, format = "json" }) => {
-  
+
   // Load the schema
   schema = await loadSchema(schema);
 
@@ -46,7 +46,7 @@ export default async ({ schema, ref, format = "json" }) => {
 
 /**
  * Recursively collects user inputs based on the provided schema.
- * Supports nested objects, default values, optional fields, oneOf, and anyOf.
+ * Supports nested objects, default values, optional fields, oneOf, anyOf, and allOf.
  * Uses `ref` values if provided for default inputs. If the value is `undefined`, it will return `null`.
  * 
  * @param {Object} schema - JSON Schema object to base the prompts on.
@@ -84,13 +84,21 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
     }
   }
 
+  // Process schema allOf
+  if (schema.allOf) {
+    for (const subSchema of schema.allOf) {
+      const collectedSubSchema = await collectInputsForSchema(subSchema, path, subSchema.required || [], obj);
+      Object.assign(obj, collectedSubSchema);
+    }
+  }
+
   return obj;
 }
 
 /**
  * Process a single schema property and collect the corresponding user input.
  * Uses values from `refObject` as defaults if available.
- * Handles `oneOf` and `anyOf` if present in the value.
+ * Handles `oneOf`, `anyOf`, and `allOf` if present in the value.
  * 
  * @param {string} key - Property key in the schema.
  * @param {Object} value - Schema property object.
@@ -124,6 +132,16 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
     return await processAnyOf(value, path, existingValue || {});
   }
 
+  // Handle allOf in value
+  if (value.allOf) {
+    let combinedResult = {};
+    for (const subSchema of value.allOf) {
+      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {});
+      Object.assign(combinedResult, collectedSubSchema);
+    }
+    return combinedResult;
+  }
+
   const promptType = getPromptType(value.type, value.subtype);
 
   // Handle primitive types
@@ -133,7 +151,15 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
       name: key,
       message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
       initial: initialValue,
-      validate: (input) => (isRequired && !input.trim()) ? 'This field is required.' : true,
+      validate: (input) => {
+        if (isRequired && (input === null || input === undefined || input === '')) {
+          return 'This field is required.';
+        }
+        if (typeof input === 'string' && isRequired && input.trim() === '') {
+          return 'This field is required.';
+        }
+        return true;
+      },
     }
   ]);
 
@@ -209,7 +235,7 @@ async function processAnyOf(schema, path, refObject) {
       choices,
     }
   ]);
-  
+
   let collectedInputs = {};
   for (const selectedIndex of selectedOptions) {
     const selectedChoice = choices.find(choice => choice.value === selectedIndex || choice.name === selectedIndex);
@@ -347,5 +373,5 @@ async function loadSchema(source) {
  * @returns {Promise<Object>} The loaded and parsed reference object.
  */
 async function loadRef(source) {
-  return await loadSchema(source); 
-}
+  return await loadSchema(source);  // For simplicity, we use the same loading logic as for schemas
+}       
