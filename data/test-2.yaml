@@ -1,0 +1,16 @@
+type: object
+properties:
+  contact:
+    oneOf:
+      - type: object
+        properties:
+          phone:
+            type: string
+            description: "Your phone number"
+        required: ["phone"]
+      - type: object
+        properties:
+          email:
+            type: string
+            description: "Your email address"
+        required: ["email"]
