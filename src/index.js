@@ -209,7 +209,7 @@ async function processAnyOf(schema, path, refObject) {
       choices,
     }
   ]);
-
+  
   let collectedInputs = {};
   for (const selectedIndex of selectedOptions) {
     const selectedChoice = choices.find(choice => choice.value === selectedIndex || choice.name === selectedIndex);
@@ -347,5 +347,5 @@ async function loadSchema(source) {
  * @returns {Promise<Object>} The loaded and parsed reference object.
  */
 async function loadRef(source) {
-  return await loadSchema(source);  // For simplicity, we use the same loading logic as for schemas
+  return await loadSchema(source); 
 }
