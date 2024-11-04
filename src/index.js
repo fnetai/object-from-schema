@@ -46,7 +46,7 @@ export default async ({ schema, ref, format = "json" }) => {
 
 /**
  * Recursively collects user inputs based on the provided schema.
- * Supports nested objects, default values, optional fields, oneOf, anyOf, allOf.
+ * Supports nested objects, arrays, default values, optional fields, oneOf, anyOf, allOf.
  * Uses `ref` values if provided for default inputs. If the value is `undefined`, it will return `null`.
  * 
  * @param {Object} schema - JSON Schema object to base the prompts on.
@@ -66,6 +66,11 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
         obj[key] = null;  // Convert undefined to null
       }
     }
+  }
+
+  // Process schema arrays (`items` support)
+  if (schema.type === 'array' && schema.items) {
+    obj[path.trim()] = await processArrayItems(schema.items, path);
   }
 
   // Process schema oneOf
@@ -93,6 +98,79 @@ async function collectInputsForSchema(schema, path = '', requiredFields = [], re
   }
 
   return obj;
+}
+
+/**
+ * Process `items` for array types in a JSON schema.
+ * Supports nested objects, `oneOf`, `anyOf`, `allOf`, and `$ref` within the `items` schema.
+ * 
+ * @param {Object} itemsSchema - The schema defining the array items.
+ * @param {string} path - The current path in the schema.
+ * @param {Object} rootSchema - The root schema to resolve $refs.
+ * @returns {Promise<Array>} The collected array items.
+ */
+async function processArrayItems(itemsSchema, path, rootSchema) {
+  const arrayItems = [];
+  let addMore = true;
+  let index = 0;
+
+  while (addMore) {
+    const itemPath = `${path}[${index}]`;
+
+    let processedItem = {};
+
+    // Forward resolution for items under `oneOf`, `anyOf`, `allOf`, or `$ref`
+    if (itemsSchema.$ref) {
+      // Resolve the $ref from the root schema
+      const refPath = itemsSchema.$ref.replace('#/$defs/', '');
+      const refSchema = rootSchema.$defs[refPath];
+      if (!refSchema) {
+        throw new Error(`Reference ${itemsSchema.$ref} not found in $defs.`);
+      }
+      processedItem = await collectInputsForSchema(refSchema, itemPath, refSchema.required || [], {}, rootSchema);
+    } else if (itemsSchema.oneOf) {
+      // If `oneOf` is used, allow the user to select one of the available options
+      processedItem = await processOneOf(itemsSchema, itemPath, {}, rootSchema);
+    } else if (itemsSchema.anyOf) {
+      // If `anyOf` is used, allow the user to select multiple of the available options
+      processedItem = await processAnyOf(itemsSchema, itemPath, {}, rootSchema);
+    } else if (itemsSchema.allOf) {
+      // If `allOf` is used, process all sub-schemas and merge results
+      for (const subSchema of itemsSchema.allOf) {
+        const collectedSubSchema = await collectInputsForSchema(subSchema, itemPath, subSchema.required || [], {}, rootSchema);
+        Object.assign(processedItem, collectedSubSchema);
+      }
+    } else {
+      // Handle primitive types or nested objects without `$ref`, `oneOf`, `anyOf`, `allOf`
+      const promptType = getPromptType(itemsSchema.type, itemsSchema.subtype);
+      const answer = await fnetPrompt([
+        {
+          type: promptType,
+          name: itemPath,
+          message: `Enter the value for ${itemPath}:`,
+        }
+      ]);
+      processedItem = answer[itemPath];
+    }
+
+    // Add the processed item to the array
+    arrayItems.push(processedItem);
+
+    // Ask user if they want to add more items to the array
+    const { moreItems } = await fnetPrompt([
+      {
+        type: 'confirm',
+        name: 'moreItems',
+        message: 'Do you want to add another item to the array?',
+        initial: false
+      }
+    ]);
+
+    addMore = moreItems;
+    index++;
+  }
+
+  return arrayItems;
 }
 
 /**
@@ -224,8 +302,7 @@ async function loadRef(source) {
 /**
  * Process a single schema property and collect the corresponding user input.
  * Uses values from `refObject` as defaults if available.
- * Handles `oneOf`, `anyOf`, and `allOf` if present in the value.
- * Handles `$ref` to fetch references from `$defs`.
+ * Handles `oneOf`, `anyOf`, `allOf`, and `$ref` if present in the value.
  * 
  * @param {string} key - Property key in the schema.
  * @param {Object} value - Schema property object.
@@ -256,24 +333,29 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
   // Handle nested objects
   if (value.type === 'object') {
     const nextRequiredFields = value.required || [];
-    return await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields, existingValue || {});
+    return await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields, existingValue || {}, rootSchema);
+  }
+
+  // Handle arrays
+  if (value.type === 'array' && value.items) {
+    return await processArrayItems(value.items, fullPath, rootSchema);
   }
 
   // Handle oneOf in value
   if (value.oneOf) {
-    return await processOneOf(value, path, existingValue || {});
+    return await processOneOf(value, fullPath, existingValue || {}, rootSchema);
   }
 
   // Handle anyOf in value
   if (value.anyOf) {
-    return await processAnyOf(value, path, existingValue || {});
+    return await processAnyOf(value, fullPath, existingValue || {}, rootSchema);
   }
 
   // Handle allOf in value
   if (value.allOf) {
     let combinedResult = {};
     for (const subSchema of value.allOf) {
-      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {});
+      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {}, rootSchema);
       Object.assign(combinedResult, collectedSubSchema);
     }
     return combinedResult;
@@ -305,7 +387,6 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
- * Supports the use of a `ref` object for defaults and constructs the YAML document with comments.
  * 
  * @param {Object} schema - The schema object containing `oneOf`.
  * @param {string} path - The current path in the schema (for nested objects).
@@ -314,11 +395,12 @@ async function processSchemaProperty(key, value, path, requiredFields, existingV
  */
 async function processOneOf(schema, path, refObject) {
   const choices = schema.oneOf.map((option, index) => {
-    const propertiesHint = Object.keys(option.properties || {}).join(', ');
+    const propertiesHint = Object.keys(option.properties || {}).join(', ');  // Get property names for the option hint
+    const description = option.description || propertiesHint || option.type || option.$ref || 'No description available';
     return {
-      name: `Option ${index + 1} (${propertiesHint})`,
+      name: `Option ${index + 1} (${description})`,  // Use description or properties to describe the option
       value: index,
-      description: option.description || `Option ${index + 1} with properties: ${propertiesHint}`,
+      description: option.description || `Properties: ${propertiesHint}`,
       schema: option,
     };
   });
@@ -346,7 +428,6 @@ async function processOneOf(schema, path, refObject) {
 
 /**
  * Process `anyOf` in the schema, allowing the user to select multiple options and collect inputs for the selected schemas.
- * Supports the use of a `ref` object for defaults and constructs the YAML document with comments.
  * 
  * @param {Object} schema - The schema object containing `anyOf`.
  * @param {string} path - The current path in the schema (for nested objects).
@@ -355,11 +436,12 @@ async function processOneOf(schema, path, refObject) {
  */
 async function processAnyOf(schema, path, refObject) {
   const choices = schema.anyOf.map((option, index) => {
-    const propertiesHint = Object.keys(option.properties || {}).join(', ');
+    const propertiesHint = Object.keys(option.properties || {}).join(', ');  // Get property names for the option hint
+    const description = option.description || propertiesHint || 'No description available';
     return {
-      name: `Option ${index + 1} (${propertiesHint})`,
+      name: `Option ${index + 1} (${description})`,  // Use description or properties to describe the option
       value: index,
-      description: option.description || `Option ${index + 1} with properties: ${propertiesHint}`,
+      description: option.description || `Properties: ${propertiesHint}`,
       schema: option,
     };
   });

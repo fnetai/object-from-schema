@@ -1,0 +1,60 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type: object
+properties:
+  commands:
+    description: Command string or array of commands or command groups to execute.
+    type: array
+    items:
+      oneOf:
+        - type: string
+        - $ref: "#/$defs/commandGroup"
+  onError:
+    type: string
+    default: "stop"
+    enum: ["stop", "continue", "log"]
+    description: |
+      Global error handling policy: "stop", "continue", or "log".
+required:
+  - commands
+
+$defs:
+  commandGroup:
+    type: object
+    additionalProperties: false
+    properties:
+      steps:
+        type: array
+        items:
+          oneOf:
+            - type: string
+            - $ref: "#/$defs/commandGroup"
+        description: Array of commands to execute sequentially in steps.
+      parallel:
+        type: array
+        items:
+          oneOf:
+            - type: string
+            - $ref: "#/$defs/commandGroup"
+        description: Array of commands to execute in parallel.
+      fork:
+        type: array
+        items:
+          oneOf:
+            - type: string
+            - $ref: "#/$defs/commandGroup"
+        description: Array of commands to execute in fork.
+      env:
+        type: object
+        additionalProperties: true
+        description: Environment variables for the command group.
+      wdir:
+        type: string
+        description: Working directory for the command group.
+      onError:
+        type: string
+        enum: ["stop", "continue", "log"]
+        description: Error handling policy for this command group.
+    oneOf:
+      - required: ["steps"]
+      - required: ["parallel"]
+      - required: ["fork"]
