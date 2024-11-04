@@ -10,7 +10,7 @@ import collectInputsForSchema from "./collectInputsForSchema";
  * @param {Object} refObject - The reference object for defaults (if available).
  * @returns {Promise<Object>} The collected input for the selected options.
  */
-export default async function processAnyOf(schema, path, refObject) {
+export default async function processAnyOf(schema, path, refObject, { rootSchema } = {}) {
   const choices = schema.anyOf.map((option, index) => {
     const propertiesHint = Object.keys(option.properties || {}).join(', ');  // Get property names for the option hint
     const description = option.description || propertiesHint || 'No description available';
@@ -37,7 +37,7 @@ export default async function processAnyOf(schema, path, refObject) {
     if (selectedChoice) {
       const selectedSchema = selectedChoice.schema;
       const nextRequiredFields = selectedSchema.required || [];
-      const collectedInput = await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject);
+      const collectedInput = await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject, { rootSchema });
       Object.assign(collectedInputs, collectedInput);
     }
   }

@@ -19,18 +19,18 @@ import processArrayItems from "./processArrayItems";
  * @param {Object} rootSchema - The root schema to resolve $refs.
  * @returns {Promise<any>} The collected or defaulted user input for the property.
  */
-export default async function processSchemaProperty(key, value, path, requiredFields, existingValue, rootSchema) {
+export default async (key, node, path, requiredFields, existingValue, { rootSchema } = {}) => {
   const fullPath = `${path}${key}`;
   const isRequired = requiredFields.includes(key);
-  const defaultValue = value.default;
+  const defaultValue = node.default;
   const hasDefault = defaultValue !== undefined;
 
   // If the property has a $ref, resolve it from $defs in the root schema
-  if (value.$ref) {
-    const refPath = value.$ref.replace('#/$defs/', '');
-    value = rootSchema.$defs[refPath];
-    if (!value) {
-      throw new Error(`Reference ${value.$ref} not found in $defs.`);
+  if (node.$ref) {
+    const refPath = node.$ref.replace('#/$defs/', '');
+    node = rootSchema.$defs[refPath];
+    if (!node) {
+      throw new Error(`Reference ${node.$ref} not found in $defs.`);
     }
   }
 
@@ -38,44 +38,44 @@ export default async function processSchemaProperty(key, value, path, requiredFi
   const initialValue = existingValue !== undefined ? existingValue : (hasDefault ? defaultValue : undefined);
 
   // Handle nested objects
-  if (value.type === 'object') {
-    const nextRequiredFields = value.required || [];
-    return await collectInputsForSchema(value, `${fullPath}.`, nextRequiredFields, existingValue || {}, rootSchema);
+  if (node.type === 'object') {
+    const nextRequiredFields = node.required || [];
+    return await collectInputsForSchema(node, `${fullPath}.`, nextRequiredFields, existingValue || {}, rootSchema);
   }
 
   // Handle arrays
-  if (value.type === 'array' && value.items) {
-    return await processArrayItems(value.items, fullPath, rootSchema);
+  if (node.type === 'array' && node.items) {
+    return await processArrayItems(node.items, fullPath, { rootSchema });
   }
 
   // Handle oneOf in value
-  if (value.oneOf) {
-    return await processOneOf(value, fullPath, existingValue || {}, rootSchema);
+  if (node.oneOf) {
+    return await processOneOf(node, fullPath, existingValue || {}, { rootSchema });
   }
 
   // Handle anyOf in value
-  if (value.anyOf) {
-    return await processAnyOf(value, fullPath, existingValue || {}, rootSchema);
+  if (node.anyOf) {
+    return await processAnyOf(node, fullPath, existingValue || {}, rootSchema);
   }
 
   // Handle allOf in value
-  if (value.allOf) {
+  if (node.allOf) {
     let combinedResult = {};
-    for (const subSchema of value.allOf) {
-      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {}, rootSchema);
+    for (const subSchema of node.allOf) {
+      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {}, {rootSchema});
       Object.assign(combinedResult, collectedSubSchema);
     }
     return combinedResult;
   }
 
-  const promptType = getPromptType(value.type, value.subtype);
+  const promptType = getPromptType(node.type, node.subtype);
 
   // Handle primitive types
   const answer = await fnetPrompt([
     {
       type: promptType,
       name: key,
-      message: `${value.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
+      message: `${node.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
       initial: initialValue,
       validate: (input) => {
         if (isRequired && (input === null || input === undefined || input === '')) {

@@ -31,7 +31,7 @@ export default async ({ schema, ref, format = "json" }) => {
   }
 
   const requiredFields = schema.required || [];
-  const resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject);
+  const resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject, { rootSchema: schema });
 
   // Convert the resulting object into a YAML document with comments
   const yamlDoc = constructYamlDocument(resultObject, schema);

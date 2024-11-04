@@ -14,7 +14,7 @@ import getPromptType from "./getPromptType";
  * @param {Object} rootSchema - The root schema to resolve $refs.
  * @returns {Promise<Array>} The collected array items.
  */
-export default async function processArrayItems(itemsSchema, path, rootSchema) {
+export default async function processArrayItems(itemsSchema, path, { rootSchema }) {
   const arrayItems = [];
   let addMore = true;
   let index = 0;
@@ -32,17 +32,17 @@ export default async function processArrayItems(itemsSchema, path, rootSchema) {
       if (!refSchema) {
         throw new Error(`Reference ${itemsSchema.$ref} not found in $defs.`);
       }
-      processedItem = await collectInputsForSchema(refSchema, itemPath, refSchema.required || [], {}, rootSchema);
+      processedItem = await collectInputsForSchema(refSchema, itemPath, refSchema.required || [], {}, { rootSchema });
     } else if (itemsSchema.oneOf) {
       // If `oneOf` is used, allow the user to select one of the available options
-      processedItem = await processOneOf(itemsSchema, itemPath, {}, rootSchema);
+      processedItem = await processOneOf(itemsSchema, itemPath, {}, { rootSchema, type_selection: true });
     } else if (itemsSchema.anyOf) {
       // If `anyOf` is used, allow the user to select multiple of the available options
-      processedItem = await processAnyOf(itemsSchema, itemPath, {}, rootSchema);
+      processedItem = await processAnyOf(itemsSchema, itemPath, {}, { rootSchema });
     } else if (itemsSchema.allOf) {
       // If `allOf` is used, process all sub-schemas and merge results
       for (const subSchema of itemsSchema.allOf) {
-        const collectedSubSchema = await collectInputsForSchema(subSchema, itemPath, subSchema.required || [], {}, rootSchema);
+        const collectedSubSchema = await collectInputsForSchema(subSchema, itemPath, subSchema.required || [], {}, { rootSchema });
         Object.assign(processedItem, collectedSubSchema);
       }
     } else {
