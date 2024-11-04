@@ -39,6 +39,7 @@ export default async ({ path, node, rootSchema }) => {
   // If existingValue is provided, use it as the initial value
   const initialValue = existingValue !== undefined ? existingValue : (hasDefault ? defaultValue : undefined);
 
+  
   // Handle nested objects
   if (node.type === 'object') {
     const nextRequiredFields = node.required || [];
