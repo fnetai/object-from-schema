@@ -6,7 +6,7 @@ import processArrayItems from "./processArrayItems";
 /**
  * Recursively collects user inputs based on the provided schema.
  * Supports nested objects, arrays, default values, optional fields, oneOf, anyOf, allOf.
- * Uses `ref` values if provided for default inputs. If the value is `undefined`, it will return `null`.
+ * Uses ref values if provided for default inputs. If the value is undefined, it will return null.
  * 
  * @param {Object} node - JSON Schema object to base the prompts on.
  * @param {string} path - Current path in the schema (for nested objects).
@@ -15,50 +15,46 @@ import processArrayItems from "./processArrayItems";
  * @returns {Promise<Object>} The collected input as an object.
  */
 export default async function collectInputsForSchema(node, path = '', requiredFields = [], refObject = {}, { rootSchema } = {}) {
-  // Initialize the object with any default values provided in refObject
-  const obj = { ...refObject };  
+  const obj = { ...refObject };  // Start with the refObject if available
 
-  // First, handle `oneOf` if it exists, as only one schema option should be valid
-  if (node.oneOf) {
-    const selectedOneOf = await processOneOf(node, path, obj, { rootSchema });
-    if (selectedOneOf) {
-      Object.assign(obj, selectedOneOf); // Merge the selected schema properties into obj
-      return obj; // Return immediately after selecting one option, as this schema is exclusive
-    }
-  }
-
-  // Next, handle `anyOf`, allowing multiple schema options to be valid
-  if (node.anyOf) {
-    const selectedAnyOf = await processAnyOf(node, path, obj, { rootSchema });
-    if (selectedAnyOf) {
-      Object.assign(obj, selectedAnyOf); // Merge properties of all selected schemas into obj
-    }
-  }
-
-  // Process `allOf`, which requires that all sub-schemas be valid
-  if (node.allOf) {
-    for (const subSchema of node.allOf) {
-      const collectedSubSchema = await collectInputsForSchema(subSchema, path, subSchema.required || [], obj, { rootSchema });
-      Object.assign(obj, collectedSubSchema); // Merge properties from each sub-schema
-    }
-  }
-
-  // Now, process `properties` after handling the main schema options above
+  // Process schema properties
   if (node.properties) {
     for (const [key, value] of Object.entries(node.properties)) {
-      // Collect input for each property using processSchemaProperty function
       obj[key] = await processSchemaProperty(key, value, path, requiredFields, obj[key], { rootSchema });
-      
-      // If the collected value is undefined, set it to null for consistency
       if (obj[key] === undefined) {
-        obj[key] = null;
+        obj[key] = null;  // Convert undefined to null
       }
     }
   }
 
-  // Finally, process arrays if the type is 'array' and `items` is defined in the schema
+
+  // Process schema arrays (items support)
   if (node.type === 'array' && node.items) {
     obj[path.trim()] = await processArrayItems(node.items, path, { rootSchema });
+  }
+
+  // Process schema oneOf
+  if (node.oneOf) {
+    const selectedOneOf = await processOneOf(node, path, obj, { rootSchema });
+    if (selectedOneOf) {
+      Object.assign(obj, selectedOneOf);
+    }
+  }
+
+  // Process schema anyOf
+  if (node.anyOf) {
+    const selectedAnyOf = await processAnyOf(node, path, obj, { rootSchema });
+    if (selectedAnyOf) {
+      Object.assign(obj, selectedAnyOf);
+    }
+  }
+
+  // Process schema allOf
+  if (node.allOf) {
+    for (const subSchema of node.allOf) {
+      const collectedSubSchema = await collectInputsForSchema(subSchema, path, subSchema.required || [], obj, { rootSchema });
+      Object.assign(obj, collectedSubSchema);
+    }
   }
 
   return obj;
