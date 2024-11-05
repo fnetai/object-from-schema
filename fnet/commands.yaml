@@ -1,0 +1,9 @@
+test:
+  - fnode build
+  - fnode cli --schema ../data/test-1.yaml --format yaml
+  - fnode cli --schema ../data/test-2.yaml --format yaml
+  - fnode cli --schema ../data/test-3.yaml --format yaml
+  - fnode cli --schema ../data/test-4.yaml --format yaml
+  - fnode cli --schema ../data/test-5.yaml --format yaml
+  - fnode cli --schema ../data/test-6.yaml --format yaml
+  - fnode cli --schema ../data/test-7.yaml --format yaml

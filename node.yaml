@@ -12,3 +12,5 @@ features:
   s::cli.extend: false
 
 input: g::file://fnet/input.yaml
+
+commands: g::file://fnet/commands.yaml
