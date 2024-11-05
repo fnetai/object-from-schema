@@ -1,7 +1,10 @@
 import fnetYaml from '@fnet/yaml';
 
-import collectInputsForSchema from "./collectInputsForSchema";
+// import collectInputsForSchema from "./collectInputsForSchema";
+import collectInputsForSchema from "./collect-inputs-for-schema";
 import constructYamlDocument from './constructYamlDocument';
+import DataWrapper from './dataWrapper';
+import NodeWrapper from './nodeWrapper';
 
 /**
  * Generates a YAML formatted object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
@@ -30,8 +33,11 @@ export default async ({ schema, ref, format = "json" }) => {
     throw new Error('Failed to load or parse the schema.');
   }
 
-  const requiredFields = schema.required || [];
-  const resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject, { rootSchema: schema });
+  const root = new NodeWrapper({
+    data: new DataWrapper({ data: refObject || {} }),
+    schema: new DataWrapper({ data: schema })
+  });
+  const resultObject = await collectInputsForSchema({ node: root });
 
   // Convert the resulting object into a YAML document with comments
   const yamlDoc = constructYamlDocument(resultObject, schema);
