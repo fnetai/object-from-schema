@@ -29,6 +29,9 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
   const maxItems = arraySchema.maxItems;
   const uniqueItems = arraySchema.uniqueItems;
 
+  // Check for x-prompt attribute
+  const xPrompt = arraySchema['x-prompt'];
+
   // Display array constraints to the user
   let constraintsMessage = '';
   if (minItems !== undefined) {
@@ -43,6 +46,31 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
 
   if (constraintsMessage) {
     console.log(`Array constraints for ${path}:${constraintsMessage}`);
+  }
+
+  // If x-prompt has type multiselect and items has enum, use that instead of individual prompts
+  if (xPrompt && xPrompt.type === 'multiselect' && itemsSchema && (itemsSchema.enum || (itemsSchema.items && itemsSchema.items.enum))) {
+    // Get enum values from either itemsSchema.enum or itemsSchema.items.enum
+    const enumValues = itemsSchema.enum || (itemsSchema.items && itemsSchema.items.enum) || [];
+
+    const choices = enumValues.map(value => ({
+      name: value.toString(),
+      value: value,
+      message: value.toString()
+    }));
+
+    const promptConfig = {
+      type: 'multiselect',
+      name: path,
+      message: xPrompt.message || `Select items for ${path}:`,
+      choices: choices,
+      ...(xPrompt.hint ? { hint: xPrompt.hint } : {}),
+      ...(xPrompt.prefix ? { prefix: xPrompt.prefix } : {}),
+      ...(xPrompt.footer ? { footer: xPrompt.footer } : {}),
+    };
+
+    const answer = await fnetPrompt([promptConfig]);
+    return answer[path] || [];
   }
 
   while (addMore) {

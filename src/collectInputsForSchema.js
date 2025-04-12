@@ -133,7 +133,25 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
 
   // Process schema arrays (items support)
   if (node.type === 'array' && node.items) {
-    obj[path.trim()] = await processArrayItems(node.items, path, { rootSchema });
+    // Check if the array has an x-prompt attribute with type multiselect
+    if (node['x-prompt'] && node['x-prompt'].type === 'multiselect' && node['x-prompt'].choices) {
+      // Use multiselect prompt
+      const promptConfig = {
+        type: 'multiselect',
+        name: path.trim(),
+        message: node['x-prompt'].message || `Select items for ${path}:`,
+        choices: node['x-prompt'].choices,
+        ...(node['x-prompt'].hint ? { hint: node['x-prompt'].hint } : {}),
+        ...(node['x-prompt'].prefix ? { prefix: node['x-prompt'].prefix } : {}),
+        ...(node['x-prompt'].footer ? { footer: node['x-prompt'].footer } : {}),
+      };
+
+      const answer = await fnetPrompt([promptConfig]);
+      obj[path.trim()] = answer[path.trim()] || [];
+    } else {
+      // Use standard array processing
+      obj[path.trim()] = await processArrayItems(node.items, path, { rootSchema, arraySchema: node });
+    }
   }
 
   // Process schema oneOf

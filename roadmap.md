@@ -18,6 +18,7 @@ This roadmap outlines the planned improvements to fully support JSON Schema in t
 - [x] Add support for object constraints (minProperties, maxProperties)
 - [x] Improve handling of nested arrays and objects
 - [ ] Support for additionalProperties and propertyNames
+- [x] Support for custom x-prompt attributes
 
 ### 1.3 Schema References
 
@@ -54,6 +55,8 @@ This roadmap outlines the planned improvements to fully support JSON Schema in t
 - [ ] Implement progress indicators for complex schemas
 - [x] Improve display of default values and current values
 - [ ] Add support for non-interactive mode (for scripting)
+- [x] Support for custom prompt types via x-prompt attribute
+- [x] Enhanced UI with select, multiselect, and other prompt types
 
 ### 3.2 Error Handling
 
@@ -86,14 +89,22 @@ This roadmap outlines the planned improvements to fully support JSON Schema in t
 
 We have completed:
 
-- Phase 1.1: Basic Type Validation and Constraints
-- Phase 1.2: Array and Object Constraints (mostly)
-- Phase 1.3: Schema References
-- Phase 2.1: Conditional Schemas
-- Phase 2.3: Advanced Validation (partially)
-- Phase 3.1: Interactive Improvements (partially)
-- Phase 3.2: Error Handling
-- Phase 3.3: Performance Optimizations
-- Phase 4.1: Documentation
+- Phase 1.1: Basic Type Validation and Constraints ✅
+- Phase 1.2: Array and Object Constraints (mostly) ✅
+- Phase 1.3: Schema References ✅
+- Phase 2.1: Conditional Schemas ✅
+- Phase 2.3: Advanced Validation (partially) ✅
+- Phase 3.1: Interactive Improvements (mostly) ✅
+  - Including full support for custom prompt types via x-prompt
+  - Enhanced UI with select, multiselect, confirm, and other prompt types
+- Phase 3.2: Error Handling ✅
+- Phase 3.3: Performance Optimizations ✅
+- Phase 4.1: Documentation ✅
 
-We are currently working on Phase 2.2: Format and Content and Phase 4.2: Testing.
+We are currently working on:
+
+- Phase 2.2: Format and Content
+- Phase 4.2: Testing
+- Remaining items from Phase 1.2 (additionalProperties and propertyNames)
+- Remaining items from Phase 2.3 (contains validation)
+- Remaining items from Phase 3.1 (progress indicators and non-interactive mode)

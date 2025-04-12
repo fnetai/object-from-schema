@@ -66,14 +66,32 @@ export default async function processSchemaProperty (key, node, path, requiredFi
 
   // Handle arrays
   if (node.type === 'array' && node.items) {
-    return await processArrayItems(node.items, fullPath, {
-      rootSchema,
-      arraySchema: {
-        minItems: node.minItems,
-        maxItems: node.maxItems,
-        uniqueItems: node.uniqueItems
-      }
-    });
+    // Check if the array has an x-prompt attribute with type multiselect
+    if (node['x-prompt'] && node['x-prompt'].type === 'multiselect' && node['x-prompt'].choices) {
+      // Use multiselect prompt
+      const promptConfig = {
+        type: 'multiselect',
+        name: key,
+        message: node['x-prompt'].message || `Select items for ${fullPath}:`,
+        choices: node['x-prompt'].choices,
+        ...(node['x-prompt'].hint ? { hint: node['x-prompt'].hint } : {}),
+        ...(node['x-prompt'].prefix ? { prefix: node['x-prompt'].prefix } : {}),
+        ...(node['x-prompt'].footer ? { footer: node['x-prompt'].footer } : {}),
+      };
+
+      const answer = await fnetPrompt([promptConfig]);
+      return answer[key] || [];
+    } else {
+      // Use standard array processing
+      return await processArrayItems(node.items, fullPath, {
+        rootSchema,
+        arraySchema: {
+          minItems: node.minItems,
+          maxItems: node.maxItems,
+          uniqueItems: node.uniqueItems
+        }
+      });
+    }
   }
 
   // Handle oneOf in value
@@ -236,6 +254,75 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       const initialChoice = choices.findIndex(choice => choice.value === initialValue);
       if (initialChoice !== -1) {
         promptConfig.initial = initialChoice;
+      }
+    }
+  }
+
+  // Process custom x-prompt attribute if present
+  if (node['x-prompt']) {
+    // If x-prompt is a string, use it as the message
+    if (typeof node['x-prompt'] === 'string') {
+      promptConfig.message = `${node['x-prompt']}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`;
+    }
+    // If x-prompt is an object, merge its properties with promptConfig
+    else if (typeof node['x-prompt'] === 'object' && node['x-prompt'] !== null) {
+      // Extract message separately to handle required and current value indicators
+      if (node['x-prompt'].message) {
+        promptConfig.message = `${node['x-prompt'].message}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`;
+      }
+
+      // Handle special case for type
+      if (node['x-prompt'].type) {
+        promptConfig.type = node['x-prompt'].type;
+      }
+
+      // Handle special case for choices
+      if (node['x-prompt'].choices) {
+        // If choices is an array of strings, convert to the format expected by Enquirer
+        if (Array.isArray(node['x-prompt'].choices) &&
+            node['x-prompt'].choices.length > 0 &&
+            typeof node['x-prompt'].choices[0] === 'string') {
+          promptConfig.choices = node['x-prompt'].choices.map(choice => ({
+            name: choice,
+            value: choice,
+            message: choice
+          }));
+        } else {
+          // Otherwise, use the choices as provided
+          promptConfig.choices = node['x-prompt'].choices;
+        }
+      }
+
+      // Handle special case for validate function
+      if (node['x-prompt'].validate) {
+        // If validate is a string, convert it to a function
+        if (typeof node['x-prompt'].validate === 'string') {
+          try {
+            // Create a function from the string
+            // eslint-disable-next-line no-new-func
+            const validateFn = new Function('return ' + node['x-prompt'].validate)();
+            promptConfig.validate = validateFn;
+          } catch (error) {
+            console.warn(`Failed to parse validate function: ${node['x-prompt'].validate}`);
+            promptConfig.validate = validateInput;
+          }
+        } else {
+          promptConfig.validate = node['x-prompt'].validate;
+        }
+      } else {
+        promptConfig.validate = validateInput;
+      }
+
+      // Merge all other properties
+      Object.entries(node['x-prompt']).forEach(([key, value]) => {
+        if (!['message', 'type', 'choices', 'validate'].includes(key)) {
+          promptConfig[key] = value;
+        }
+      });
+
+      // Ensure our initial value is preserved unless explicitly overridden
+      if (!node['x-prompt'].initial && initialValue !== undefined) {
+        promptConfig.initial = initialValue;
       }
     }
   }

@@ -1,0 +1,157 @@
+type: object
+properties:
+  # Basic Prompt Types
+  basicInput:
+    type: string
+    description: "Basic text input"
+    x-prompt:
+      type: "input"
+      message: "Enter some text:"
+      initial: "Default text"
+
+  password:
+    type: string
+    description: "Password input (masked)"
+    x-prompt:
+      type: "password"
+      message: "Enter your password:"
+
+  invisible:
+    type: string
+    description: "Invisible input (no display)"
+    x-prompt:
+      type: "invisible"
+      message: "Enter a secret (invisible):"
+
+  numberInput:
+    type: number
+    description: "Number input"
+    x-prompt:
+      type: "number"
+      message: "Enter a number:"
+      initial: 42
+
+  confirmation:
+    type: boolean
+    description: "Yes/No confirmation"
+    x-prompt:
+      type: "confirm"
+      message: "Do you agree?"
+      initial: true
+
+  listInput:
+    type: array
+    items:
+      type: string
+    description: "Comma-separated list input"
+    x-prompt:
+      type: "list"
+      message: "Enter comma-separated values:"
+      initial: "apple,banana,cherry"
+
+  # Selection Prompt Types
+  singleSelect:
+    type: string
+    enum: ["option1", "option2", "option3"]
+    description: "Single option selection"
+    x-prompt:
+      type: "select"
+      message: "Select one option:"
+      choices: ["option1", "option2", "option3"]
+
+  multipleSelect:
+    type: array
+    items:
+      type: string
+      enum: ["red", "green", "blue", "yellow"]
+    description: "Multiple option selection"
+    x-prompt:
+      type: "multiselect"
+      message: "Select multiple colors:"
+      choices: ["red", "green", "blue", "yellow"]
+
+  autocompleteInput:
+    type: string
+    description: "Autocomplete input"
+    x-prompt:
+      type: "autocomplete"
+      message: "Select a programming language:"
+      initial: "JavaScript"
+      choices: ["JavaScript", "Python", "Java", "C++", "Ruby", "Go", "Rust", "TypeScript"]
+
+  # Advanced Prompt Types
+  multilineText:
+    type: string
+    description: "Multi-line text input"
+    x-prompt:
+      type: "text"
+      message: "Enter a longer description:"
+      footer: "Press Ctrl+D to submit"
+
+  toggleSwitch:
+    type: boolean
+    description: "Toggle switch"
+    x-prompt:
+      type: "toggle"
+      message: "Enable feature?"
+      enabled: "Yes"
+      disabled: "No"
+      initial: true
+
+  dateInput:
+    type: string
+    format: "date"
+    description: "Date input"
+    x-prompt:
+      type: "input"
+      message: "Enter a date (YYYY-MM-DD):"
+      initial: "2023-01-01"
+      validate: "(value) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ? true : 'Please enter a date in YYYY-MM-DD format'"
+
+  colorInput:
+    type: string
+    description: "Color input"
+    x-prompt:
+      type: "input"
+      message: "Choose a color (hex format):"
+      initial: "#3cb371"
+      validate: "(value) => /^#[0-9A-Fa-f]{6}$/.test(value) ? true : 'Please enter a valid hex color'"
+
+  sortableList:
+    type: array
+    items:
+      type: string
+    description: "Sortable list"
+    x-prompt:
+      type: "multiselect"
+      message: "Select items in order of preference:"
+      choices: ["Apples", "Bananas", "Cherries", "Dates", "Elderberries"]
+
+  # Prompt with custom styling
+  customStylePrompt:
+    type: string
+    description: "Prompt with custom styling"
+    x-prompt:
+      type: "input"
+      message: "Enter your name:"
+      prefix: "👤"
+      hint: "Your full name"
+      styles: {
+        primary: "cyan",
+        header: "bold.blue",
+        hint: "dim"
+      }
+
+  # Prompt with validation
+  validatedInput:
+    type: string
+    description: "Input with validation"
+    x-prompt:
+      type: "input"
+      message: "Enter an email address:"
+      validate: "(value) => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value) ? true : 'Please enter a valid email address'"
+
+required:
+  - basicInput
+  - singleSelect
+  - multipleSelect
