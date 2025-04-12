@@ -1,0 +1,32 @@
+type: object
+properties:
+  tags:
+    type: array
+    items:
+      type: string
+    minItems: 1
+    maxItems: 5
+    uniqueItems: true
+    description: "Tags (between 1-5 unique tags)"
+  scores:
+    type: array
+    items:
+      type: number
+      minimum: 0
+      maximum: 10
+    description: "List of scores (0-10)"
+  preferences:
+    type: array
+    items:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "Preference name"
+        value:
+          type: boolean
+          description: "Preference value"
+      required: ["name", "value"]
+    description: "User preferences"
+required:
+  - tags

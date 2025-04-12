@@ -8,8 +8,7 @@ features:
   dts: true
   app: false
   json: true
-  iife: false
-  s::cli.extend: false
+  # s::cli.extend: false
 
 input: g::file://fnet/input.yaml
 

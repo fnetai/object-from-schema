@@ -1,0 +1,26 @@
+name: Sample Project
+version: 1.0.0
+config:
+  environment: development
+  database:
+    type: postgres
+    host: localhost
+    port: 5432
+    credentials:
+      username: admin
+      password: secret123
+  features:
+    - name: authentication
+      enabled: true
+      settings:
+        method: jwt
+        expiry: 3600
+    - name: logging
+      enabled: false
+maintainers:
+  - name: Jane Smith
+    email: jane@example.com
+    role: owner
+  - name: Bob Johnson
+    email: bob@example.com
+    role: contributor
