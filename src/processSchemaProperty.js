@@ -96,7 +96,13 @@ export default async function processSchemaProperty (key, node, path, requiredFi
     return combinedResult;
   }
 
-  const promptType = getPromptType(node.type, node.subtype);
+  // Determine the prompt type based on schema properties
+  let promptType = getPromptType(node.type, node.subtype);
+
+  // Use select type for enum values
+  if (node.enum) {
+    promptType = 'select';
+  }
 
   // Create a validation function that combines all applicable validators
   const validateInput = (input) => {
@@ -202,10 +208,14 @@ export default async function processSchemaProperty (key, node, path, requiredFi
   };
 
   // Prepare choices for enum if applicable
-  const choices = node.enum ? node.enum.map(value => ({
-    name: value.toString(),
-    value: value
-  })) : undefined;
+  let choices;
+  if (node.enum) {
+    choices = node.enum.map(value => ({
+      name: value.toString(),
+      value: value,
+      message: value.toString() // Display value
+    }));
+  }
 
   // Handle primitive types
   const promptConfig = {
@@ -220,6 +230,14 @@ export default async function processSchemaProperty (key, node, path, requiredFi
   // Add choices if enum is defined
   if (choices) {
     promptConfig.choices = choices;
+
+    // For select prompts, find the initial value in choices
+    if (promptType === 'select' && initialValue !== undefined) {
+      const initialChoice = choices.findIndex(choice => choice.value === initialValue);
+      if (initialChoice !== -1) {
+        promptConfig.initial = initialChoice;
+      }
+    }
   }
 
   // Use the prompt manager for interactive navigation
