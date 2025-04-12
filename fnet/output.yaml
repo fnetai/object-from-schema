@@ -1,0 +1,56 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+description: |
+  The output of the @fnet/object-from-schema library.
+  
+  The output format depends on the 'format' parameter provided in the input:
+  - 'json': Returns a JavaScript object (default)
+  - 'yaml': Returns a YAML string with comments
+  - 'all': Returns an object with both 'json' and 'yaml' properties
+oneOf:
+  - type: object
+    title: "JSON Output"
+    description: "When format is 'json' (default), returns a JavaScript object"
+    additionalProperties: true
+    example: |
+      {
+        "name": "John Doe",
+        "age": 30,
+        "email": "john.doe@example.com",
+        "isStudent": false
+      }
+  - type: string
+    title: "YAML Output"
+    description: "When format is 'yaml', returns a YAML string with comments"
+    example: |
+      # Your full name
+      name: John Doe
+      # Your age
+      age: 30
+      # Your email address
+      email: john.doe@example.com
+      # Are you a student?
+      isStudent: false
+  - type: object
+    title: "Combined Output"
+    description: "When format is 'all', returns an object with both formats"
+    properties:
+      json:
+        type: object
+        description: "The generated object in JSON format"
+        additionalProperties: true
+      yaml:
+        type: string
+        description: "The generated YAML document as a string with comments"
+    required:
+      - json
+      - yaml
+    example: |
+      {
+        "json": {
+          "name": "John Doe",
+          "age": 30,
+          "email": "john.doe@example.com",
+          "isStudent": false
+        },
+        "yaml": "# Your full name\nname: John Doe\n# Your age\nage: 30\n# Your email address\nemail: john.doe@example.com\n# Are you a student?\nisStudent: false"
+      }
