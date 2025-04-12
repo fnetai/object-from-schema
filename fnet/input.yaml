@@ -1,14 +1,40 @@
 $schema: "https://json-schema.org/draft/2020-12/schema"
 type: object
+description: |
+  Generate an object based on a JSON schema with interactive prompts.
+
+  Features:
+  - Full JSON Schema validation (string, number, array, object constraints)
+  - Support for complex schemas (oneOf, anyOf, allOf, if/then/else, dependencies)
+  - Custom prompt types via x-prompt attribute
+  - Reference resolution (local, remote, file)
+  - Interactive navigation between prompts
 properties:
   schema:
     type: ["string", "object"]
-    description: "The JSON schema to base the user prompts on."
+    description: "The JSON schema to base the user prompts on. Can be a file path, URL, or direct object."
+    x-prompt:
+      message: "Enter the JSON schema path or object:"
+      type: "input"
   ref:
     type: ["string", "object"]
     description: "Optional reference object or file path/URL to use for default values."
+    x-prompt:
+      message: "Enter a reference object path (optional):"
+      type: "input"
   format:
     type: string
     enum: ["json", "yaml", "all"]
     default: "json"
     description: "The format of the output. Can be 'json', 'yaml', or 'all'."
+    x-prompt:
+      message: "Select the output format:"
+      type: "select"
+      choices: [
+        { name: "JSON", value: "json" },
+        { name: "YAML", value: "yaml" },
+        { name: "Both JSON and YAML", value: "all" }
+      ]
+      initial: 0
+required:
+  - schema

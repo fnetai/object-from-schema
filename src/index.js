@@ -4,15 +4,36 @@ import collectInputsForSchema from "./collectInputsForSchema";
 import constructYamlDocument from './constructYamlDocument';
 
 /**
- * Generates a YAML formatted object based on a provided JSON schema, including custom attributes like `subtype` for enhanced input types.
+ * @typedef {Object} Input
+ * @property {string|Object} schema - The JSON schema to base the user prompts on. Can be a file path, URL, or direct object.
+ * @property {string|Object} [ref] - Optional. A reference object or file path/URL to use for default values.
+ * @property {('json'|'yaml'|'all')} [format="json"] - Optional. The format of the output. Can be "json", "yaml", or "all".
+ */
+
+/**
+ * @typedef {Object} AllFormats
+ * @property {Object} json - The generated object in JSON format.
+ * @property {string} yaml - The generated YAML document as a string with comments.
+ */
+
+/**
+ * @typedef {Object|string|AllFormats} Output - The output can be a JSON object, YAML string, or an object with both formats.
+ */
+
+/**
+ * Generates an object based on a provided JSON schema, with interactive prompts for user input.
+ * Supports custom attributes like `subtype` and `x-prompt` for enhanced input types and customized prompts.
  * If a `ref` object is provided, it will use the values from the `ref` as defaults for the schema properties.
- * The result is returned as a YAML string with comments.
- * 
- * @param {Object} args - The arguments for the function.
- * @param {string|Object} args.schema - The JSON schema to base the user prompts on.
- * @param {string|Object} [args.ref] - Optional. A reference object or file path/URL to use for default values.
- * @param {string} [args.format="json"] - Optional. The format of the output. Can be "json", "yaml", or "all".
- * @returns {Promise<string>} The generated or revised YAML document as a string.
+ *
+ * Features:
+ * - Full JSON Schema validation (string, number, array, object constraints)
+ * - Support for complex schemas (oneOf, anyOf, allOf, if/then/else, dependencies)
+ * - Custom prompt types via x-prompt attribute
+ * - Reference resolution (local, remote, file)
+ * - Interactive navigation between prompts
+ *
+ * @param {Input} args - The options for generating the object.
+ * @returns {Promise<Output>} The generated object in the requested format(s).
  */
 export default async ({ schema, ref, format = "json" }) => {
 
@@ -47,7 +68,7 @@ export default async ({ schema, ref, format = "json" }) => {
 
 /**
  * Loads a schema or reference object from a file path, URL, or directly from an object.
- * 
+ *
  * @param {string|Object} source - The source of the schema or ref object.
  * @returns {Promise<Object>} The loaded and parsed object.
  */
@@ -72,7 +93,7 @@ async function loadSchema(source) {
 /**
  * Loads a reference object from a file path, URL, or directly from an object.
  * This is similar to `loadSchema` but for the `ref` object.
- * 
+ *
  * @param {string|Object} source - The source of the reference object.
  * @returns {Promise<Object>} The loaded and parsed reference object.
  */

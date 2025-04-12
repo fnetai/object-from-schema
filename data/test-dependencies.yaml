@@ -1,0 +1,29 @@
+type: object
+properties:
+  creditCard:
+    type: boolean
+    description: "Pay with credit card?"
+  cardNumber:
+    type: string
+    description: "Credit card number"
+  cardExpiry:
+    type: string
+    description: "Expiration date (MM/YY)"
+  cardCVV:
+    type: string
+    description: "Security code (CVV)"
+  billingAddress:
+    type: object
+    properties:
+      street:
+        type: string
+        description: "Street address"
+      city:
+        type: string
+        description: "City"
+      zipCode:
+        type: string
+        description: "ZIP code"
+    required: ["street", "city", "zipCode"]
+dependentRequired:
+  creditCard: ["cardNumber", "cardExpiry", "cardCVV", "billingAddress"]

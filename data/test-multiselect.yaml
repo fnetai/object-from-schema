@@ -1,0 +1,23 @@
+type: object
+properties:
+  skills:
+    type: array
+    items:
+      type: string
+    description: "Your skills"
+    x-prompt:
+      message: "Select your skills"
+      type: "multiselect"
+      choices:
+        - name: "JavaScript"
+          value: "javascript"
+        - name: "Python"
+          value: "python"
+        - name: "Java"
+          value: "java"
+        - name: "C++"
+          value: "cpp"
+        - name: "Ruby"
+          value: "ruby"
+required:
+  - skills

@@ -1,0 +1,38 @@
+type: object
+properties:
+  userType:
+    type: string
+    enum: ["individual", "company"]
+    description: "Type of user"
+  companyName:
+    type: string
+    description: "Company name"
+  taxId:
+    type: string
+    description: "Company tax ID"
+  firstName:
+    type: string
+    description: "First name"
+  lastName:
+    type: string
+    description: "Last name"
+  ssn:
+    type: string
+    description: "Social Security Number"
+required:
+  - userType
+allOf:
+  - if:
+      properties:
+        userType:
+          const: "company"
+      required: ["userType"]
+    then:
+      required: ["companyName", "taxId"]
+  - if:
+      properties:
+        userType:
+          const: "individual"
+      required: ["userType"]
+    then:
+      required: ["firstName", "lastName", "ssn"]

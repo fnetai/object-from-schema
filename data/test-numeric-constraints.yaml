@@ -1,0 +1,26 @@
+type: object
+properties:
+  age:
+    type: integer
+    minimum: 18
+    maximum: 120
+    description: "Your age (must be at least 18)"
+  score:
+    type: number
+    minimum: 0
+    maximum: 100
+    multipleOf: 0.5
+    description: "Test score (between 0-100, in 0.5 increments)"
+  quantity:
+    type: integer
+    minimum: 1
+    default: 1
+    description: "Quantity to order"
+  percentage:
+    type: number
+    minimum: 0
+    maximum: 1
+    description: "Percentage value (0-1)"
+required:
+  - age
+  - score

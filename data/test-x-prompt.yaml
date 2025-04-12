@@ -1,0 +1,77 @@
+type: object
+properties:
+  name:
+    type: string
+    description: "Your name"
+    x-prompt: "What should we call you?"
+
+  favoriteColor:
+    type: string
+    description: "Your favorite color"
+    enum:
+      - red
+      - green
+      - blue
+      - yellow
+      - purple
+      - orange
+    x-prompt:
+      message: "Pick your favorite color"
+      hint: "Choose the color that makes you happy"
+      prefix: "🎨"
+
+  age:
+    type: integer
+    description: "Your age"
+    minimum: 0
+    maximum: 120
+    x-prompt:
+      message: "How old are you?"
+      initial: 30
+      validate: "(value) => value >= 18 ? true : 'You must be at least 18 years old'"
+
+  bio:
+    type: string
+    description: "Short biography"
+    x-prompt:
+      message: "Tell us about yourself"
+      type: "text"
+      footer: "Press Ctrl+D to submit"
+
+  skills:
+    type: array
+    items:
+      type: string
+      enum:
+        - javascript
+        - python
+        - java
+        - cpp
+        - ruby
+    description: "Your skills"
+    x-prompt:
+      message: "Select your skills"
+      type: "multiselect"
+      choices:
+        - name: "JavaScript"
+          value: "javascript"
+        - name: "Python"
+          value: "python"
+        - name: "Java"
+          value: "java"
+        - name: "C++"
+          value: "cpp"
+        - name: "Ruby"
+          value: "ruby"
+
+  newsletter:
+    type: boolean
+    description: "Subscribe to newsletter"
+    x-prompt:
+      message: "Subscribe to our newsletter?"
+      type: "confirm"
+      initial: true
+
+required:
+  - name
+  - favoriteColor
