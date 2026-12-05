@@ -2,7 +2,7 @@ name: object-from-schema
 
 npm::name: "@fnet/object-from-schema"
 npm::author: "Gultekin Boyraz <gultekinboyraz@gmail.com>"
-s::repo.url: https://gitlab.com/fnetai/object-from-schema.git
+s::repo.url: https://github.com/fnetai/object-from-schema.git
 
 features:
   dts: true
