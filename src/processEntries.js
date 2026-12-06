@@ -66,7 +66,7 @@ export default async function processEntries(node, path, obj, { rootSchema } = {
 
     if (isSchema(node.propertyNames)) {
       const violation = violationOf({ type: 'string', ...node.propertyNames }, name);
-      if (violation !== null) return `${violation.message} (${violation.constraint})`;
+      if (violation !== null) return violation.message;
     }
 
     if (schemaOfEntry(node, name) === undefined) {

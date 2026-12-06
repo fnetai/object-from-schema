@@ -32,7 +32,8 @@ export default async function processAnyOf(schema, path, refObject, { rootSchema
     {
       type: 'multiselect',
       name: 'selectedOptions',
-      message: 'Choose the options that best fit:',
+      // The question says what it is about, as for oneOf
+      message: schema.description || schema.title || (path ? `Choose the options for ${path.replace(/\.$/, '')}:` : 'Choose the options that best fit:'),
       choices,
     }
   ]);

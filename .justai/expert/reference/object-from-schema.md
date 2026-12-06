@@ -340,7 +340,7 @@ contact:
 ```
 
 ```text
-? Choose the option that best fits: …
+? Choose the option for contact: …
   Option 1 (phone)
 ❯ Option 2 (email)
 ? Your email address (required) › a@b.c
@@ -350,7 +350,13 @@ contact:
 { contact: { email: 'a@b.c' } }
 ```
 
-`anyOf` asks `Choose the options that best fit:` as a multiselect and merges what the chosen
+The question is the `description` of the property that holds the `oneOf`, or its `title`
+(`payment: { description: "How do you pay?", oneOf: [...] }` asks `How do you pay?`). Without
+either it is `Choose the option for <path>:`, and at the root of the schema, where there is no
+path, `Choose the option that best fits:`.
+
+`anyOf` asks the same way (`Choose the options for <path>:`, at the root
+`Choose the options that best fit:`) as a multiselect and merges what the chosen
 branches give (`{ identification: { passport: 'P123', idCard: 'ID9' } }`). `allOf` asks nothing
 of its own: every part is walked, and `required` of each part holds for its properties.
 
@@ -370,7 +376,7 @@ payment:
 ```
 
 ```text
-? Choose the option that best fits: …
+? Choose the option for payment: …
 ❯ Option 1 (Card)
   Option 2 (Bank transfer)
 ```
@@ -447,7 +453,15 @@ dependentRequired:
 ```
 
 With `creditCard: true` the card number is asked as required; with `false` it is not asked and
-the result is `{ creditCard: false }`. The source reads `dependentSchemas` and the older
+the result is `{ creditCard: false }`. A dependent field is asked as the property it is: by
+its `description`, with the question of its type and with its checks, also inside an object
+that is itself a property.
+
+```text
+✔ Pay with credit card? (y/N) · true
+Because "creditCard" is present, "cardNumber" is also required.
+✔ Credit card number (required) · 4111
+``` The source reads `dependentSchemas` and the older
 `dependencies` as well; they were not run for this document.
 
 ## Arrays
@@ -455,13 +469,17 @@ the result is `{ creditCard: false }`. The source reads `dependentSchemas` and t
 An array is asked item by item:
 
 ```text
+tags: Tags (between 1-5 unique tags)
 Array constraints for tags:
 Minimum items: 1
 Maximum items: 5
 Items must be unique
 ? Enter the value for tags[0]: › a
-? Do you want to add another item to the array? (y/N)
+? Do you want to add another item to tags? (y/N)
 ```
+
+- The first line is the `description` of the array, or its `title`; an array with neither
+  starts with its constraints, or with its first item.
 
 - After each item the node asks whether to add another. Below `minItems` it does not ask and
   goes on to the next item; at `maxItems` it stops (both from the source).
@@ -576,13 +594,12 @@ Measured with the version this document describes; tracked in `fnetai/object-fro
 | `__back` does nothing | each question is run on its own, so there is no question to go back to | none |
 | an optional answer left empty is `null` | the empty answer is kept as `null`, not left out | remove `null` values from the result |
 | an `x-prompt` on an object, or one with a `type` other than `multiselect` on an array, changes nothing | it is not read there (`fnetai/object-from-schema#7`) | none: the array is asked item by item, the object property by property |
-| a question does not say which property it belongs to (`Choose the option that best fits:`) | the questions of `oneOf`, `anyOf` and arrays do not carry the name or the `description` of their property | give the branches a `description` |
 
 ## Mended after 0.1.25
 
 These hold for 0.1.25 and before, and are gone in the version after it
-(`fnetai/object-from-schema#2`; the last five rows were found while the keywords of
-`fnetai/object-from-schema#3` were added):
+(`fnetai/object-from-schema#2`; the five rows after those were found while the keywords of
+`fnetai/object-from-schema#3` were added; the last three are from `fnetai/object-from-schema#4`):
 
 | What you saw in 0.1.25 | Now |
 | --- | --- |
@@ -599,6 +616,9 @@ These hold for 0.1.25 and before, and are gone in the version after it
 | a `oneOf` or `anyOf` branch written as a `$ref` asked nothing and returned `{}` | the schema it points to is asked |
 | `Cannot read properties of undefined (reading '$ref')` for a `oneOf` item of an array that points anywhere but `#/$defs/...` | every form of `$ref` is read there |
 | an array whose `items` is a `$ref` to a number or a text returned `[{}]` | the item is asked as that value |
+| `Choose the option that best fits:` and `Do you want to add another item to the array?` did not say what they were about; the `description` of an array or of a `oneOf` property was never shown | the question names its property, or is its `description` |
+| a dependent field was asked as `Enter value for cardCVV (required):`, as a text whatever its type; inside a nested object its checks were not run | it is asked as the property it is |
+| an error wrote the constraint out after the message: `(constraint: string constraints: {"minLength":8,...})` | the message, and what was received |
 
 ## Read after 0.1.25
 
