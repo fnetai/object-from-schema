@@ -1,0 +1,10 @@
+# A schema whose root is an array: the result is the array itself.
+type: array
+items:
+  type: object
+  properties:
+    name:
+      type: string
+      description: "Name"
+  required: ["name"]
+minItems: 1
