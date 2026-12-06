@@ -1,5 +1,6 @@
 import fnetPrompt from '@fnet/prompt';
 import collectInputsForSchema from "./collectInputsForSchema";
+import processSchemaProperty from "./processSchemaProperty";
 
 /**
  * Process dependencies in a JSON schema.
@@ -17,7 +18,7 @@ export default async function processDependencies(schema, path, data, { rootSche
 
   // Process dependentRequired
   if (schema.dependentRequired) {
-    result = await processDependentRequired(schema.dependentRequired, path, result, { rootSchema });
+    result = await processDependentRequired(schema.dependentRequired, path, result, { rootSchema, schema });
   }
 
   // Process dependentSchemas
@@ -27,7 +28,7 @@ export default async function processDependencies(schema, path, data, { rootSche
 
   // Legacy "dependencies" keyword (for backward compatibility)
   if (schema.dependencies) {
-    result = await processLegacyDependencies(schema.dependencies, path, result, { rootSchema });
+    result = await processLegacyDependencies(schema.dependencies, path, result, { rootSchema, schema });
   }
 
   return result;
@@ -42,7 +43,7 @@ export default async function processDependencies(schema, path, data, { rootSche
  * @param {Object} options - Additional options.
  * @returns {Promise<Object>} The collected data with required dependencies.
  */
-async function processDependentRequired(dependentRequired, path, data, { rootSchema }) {
+async function processDependentRequired(dependentRequired, path, data, { rootSchema, schema }) {
   let result = { ...data };
 
   for (const [property, requiredFields] of Object.entries(dependentRequired)) {
@@ -53,44 +54,53 @@ async function processDependentRequired(dependentRequired, path, data, { rootSch
           // Prompt for the required field
           console.log(`Because "${property}" is present, "${field}" is also required.`);
 
-          // We need to get the schema for this field to properly prompt for it
-          // Check if the field is an object type in the schema
-          const fieldSchema = rootSchema?.properties?.[field];
-
-          if (fieldSchema && fieldSchema.type === 'object' && fieldSchema.properties) {
-            // If it's an object type, use collectInputsForSchema to handle it
-            const objectResult = await collectInputsForSchema(
-              fieldSchema,
-              `${path}${field}.`,
-              fieldSchema.required || [],
-              result[field] || {},
-              { rootSchema }
-            );
-            result[field] = objectResult;
-          } else {
-            // For other types, use a basic input prompt
-            const answer = await fnetPrompt([
-              {
-                type: 'input',
-                name: 'value',  // not the field: a dot in a name is read as a path
-                message: `Enter value for ${field} (required):`,
-                validate: (input) => {
-                  if (input === null || input === undefined || input === '') {
-                    return `${field} is required because ${property} is present.`;
-                  }
-                  return true;
-                }
-              }
-            ]);
-
-            result[field] = answer.value;
-          }
+          result[field] = await askDependent(field, property, schema, path, result, { rootSchema });
         }
       }
     }
   }
 
   return result;
+}
+
+/**
+ * Ask for a field that became required because another property is there.
+ *
+ * The field is a property of the same object, so it is asked the way a property is: with its
+ * description, its type and its checks. A field the schema says nothing about is a text.
+ *
+ * @param {string} field - The name of the field.
+ * @param {string} property - The property it depends on.
+ * @param {Object} schema - The schema of the object that holds both.
+ * @param {string} path - The current path in the schema.
+ * @param {Object} data - The object collected so far.
+ * @param {Object} options - Additional options.
+ * @param {Object} options.rootSchema - The root schema to resolve $refs.
+ * @returns {Promise<any>} The answer.
+ */
+async function askDependent(field, property, schema, path, data, { rootSchema }) {
+  const fieldSchema = schema?.properties?.[field] || rootSchema?.properties?.[field];
+
+  if (fieldSchema) {
+    const value = await processSchemaProperty(field, fieldSchema, path, [field], data[field], { rootSchema });
+    return value === undefined ? null : value;
+  }
+
+  const answer = await fnetPrompt([
+    {
+      type: 'input',
+      name: 'value',  // not the field: a dot in a name is read as a path
+      message: `Enter value for ${field} (required):`,
+      validate: (input) => {
+        if (input === null || input === undefined || input === '') {
+          return `${field} is required because ${property} is present.`;
+        }
+        return true;
+      }
+    }
+  ]);
+
+  return answer.value;
 }
 
 /**
@@ -138,7 +148,7 @@ async function processDependentSchemas(dependentSchemas, path, data, { rootSchem
  * @param {Object} options.rootSchema - The root schema to resolve $refs.
  * @returns {Promise<Object>} The collected data with dependencies resolved.
  */
-async function processLegacyDependencies(dependencies, path, data, { rootSchema }) {
+async function processLegacyDependencies(dependencies, path, data, { rootSchema, schema }) {
   let result = { ...data };
 
   for (const [property, dependency] of Object.entries(dependencies)) {
@@ -150,21 +160,7 @@ async function processLegacyDependencies(dependencies, path, data, { rootSchema 
           if (result[field] === undefined) {
             console.log(`Because "${property}" is present, "${field}" is also required.`);
 
-            const answer = await fnetPrompt([
-              {
-                type: 'input',
-                name: 'value',  // not the field: a dot in a name is read as a path
-                message: `Enter value for ${field} (required):`,
-                validate: (input) => {
-                  if (input === null || input === undefined || input === '') {
-                    return `${field} is required because ${property} is present.`;
-                  }
-                  return true;
-                }
-              }
-            ]);
-
-            result[field] = answer.value;
+            result[field] = await askDependent(field, property, schema, path, result, { rootSchema });
           }
         }
       }

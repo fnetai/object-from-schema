@@ -33,7 +33,9 @@ export default async function processOneOf(node, path, refObject, { rootSchema, 
     {
       type: 'select',
       name: 'selectedOption',
-      message: 'Choose the option that best fits:',
+      // The question says what it is about: the description or the title of the schema that
+      // holds the oneOf, or where it is
+      message: node.description || node.title || (path ? `Choose the option for ${path.replace(/\.$/, '')}:` : 'Choose the option that best fits:'),
       choices,
     }
   ]);

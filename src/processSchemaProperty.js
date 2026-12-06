@@ -91,7 +91,9 @@ export default async function processSchemaProperty (key, node, path, requiredFi
         arraySchema: {
           minItems: node.minItems,
           maxItems: node.maxItems,
-          uniqueItems: node.uniqueItems
+          uniqueItems: node.uniqueItems,
+          description: node.description,
+          title: node.title
         }
       });
     }
@@ -115,7 +117,9 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       arraySchema: {
         minItems: node.minItems,
         maxItems: node.maxItems,
-        uniqueItems: node.uniqueItems
+        uniqueItems: node.uniqueItems,
+        description: node.description,
+        title: node.title
       }
     });
   }

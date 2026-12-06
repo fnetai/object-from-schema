@@ -46,6 +46,12 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
     constraintsMessage += '\nItems must be unique';
   }
 
+  // What the array is, before its first item
+  const about = arraySchema.description || arraySchema.title;
+  if (about) {
+    console.log(path ? `${path}: ${about}` : about);
+  }
+
   if (constraintsMessage) {
     console.log(`Array constraints for ${path}:${constraintsMessage}`);
   }
@@ -189,7 +195,7 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
         {
           type: 'confirm',
           name: 'moreItems',
-          message: 'Do you want to add another item to the array?',
+          message: `Do you want to add another item to ${path || 'the array'}?`,
           initial: false
         }
       ]);

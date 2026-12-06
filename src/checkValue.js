@@ -116,5 +116,6 @@ export default function checkValue(node, input, path) {
   const violation = violationOf(node, input);
   if (violation === null) return true;
 
-  return handleValidationError(violation.message, { path, value: input, constraint: violation.constraint });
+  // The message already says what is asked for; the constraint is not written out again.
+  return handleValidationError(violation.message, { path, value: input });
 }
