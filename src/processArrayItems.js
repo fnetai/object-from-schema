@@ -7,6 +7,7 @@ import getPromptType from "./getPromptType";
 import resolveRef from "./resolveRef";
 import { validateArray } from './validators';
 import { memberOfEnum } from './choiceValue';
+import checkValue from './checkValue';
 
 /**
  * Process `items` for array types in a JSON schema.
@@ -60,9 +61,12 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
       message: value.toString()
     }));
 
+    // The name of a question is where its answer is kept, and a dot in it is read as a path:
+    // `a.tags` would be kept as `{ a: { tags } }` and not found again. So the name is a
+    // fixed word, here and for each item below.
     const promptConfig = {
       type: 'multiselect',
-      name: path,
+      name: 'items',
       message: xPrompt.message || `Select items for ${path}:`,
       choices: choices,
       ...(xPrompt.hint ? { hint: xPrompt.hint } : {}),
@@ -71,7 +75,23 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
     };
 
     const answer = await fnetPrompt([promptConfig]);
-    return memberOfEnum(enumValues, answer[path] || []);
+    return memberOfEnum(enumValues, answer.items || []);
+  }
+
+  // An item written as a $ref to one value (a text, a number, a yes or no) is asked as that
+  // value. A $ref to an object goes the way it always did, below.
+  if (itemsSchema.$ref) {
+    let target;
+    try {
+      target = await resolveRef(itemsSchema.$ref, rootSchema);
+    } catch (error) {
+      console.error(`Error resolving reference ${itemsSchema.$ref}: ${error.message}`);
+      throw error;
+    }
+
+    if (['string', 'number', 'integer', 'boolean'].includes(target.type) && !target.properties) {
+      itemsSchema = target;
+    }
   }
 
   while (addMore) {
@@ -106,24 +126,30 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
       processedItem = await collectInputsForSchema(itemsSchema, itemPath, itemsSchema.required || [], {}, { rootSchema });
     } else {
       // Handle primitive types without `$ref`, `oneOf`, `anyOf`, `allOf`
-      const promptType = getPromptType(itemsSchema.type, itemsSchema.subtype);
+      // An item with an enum is chosen from it, as a property is
+      const promptType = itemsSchema.enum ? 'select' : getPromptType(itemsSchema.type, itemsSchema.subtype);
 
-      // Add validation for the item based on its type
-      const validateItem = (input) => {
-        // For primitive types, we can add validation here
-        // This would be similar to the validation in processSchemaProperty.js
-        return true;
+      // An item is held to its schema the way a property is (see checkValue.js)
+      const toValue = (answer) => memberOfEnum(itemsSchema.enum, answer);
+      const validateItem = (input) => checkValue(itemsSchema, toValue(input), itemPath);
+
+      const question = {
+        type: promptType,
+        name: 'item',
+        message: `Enter the value for ${itemPath}:`,
+        validate: validateItem
       };
 
-      const answer = await fnetPrompt([
-        {
-          type: promptType,
-          name: itemPath,
-          message: `Enter the value for ${itemPath}:`,
-          validate: validateItem
-        }
-      ]);
-      processedItem = answer[itemPath];
+      if (itemsSchema.enum) {
+        question.choices = itemsSchema.enum.map(value => ({
+          name: value.toString(),
+          value: value,
+          message: value.toString()
+        }));
+      }
+
+      const answer = await fnetPrompt([question]);
+      processedItem = toValue(answer.item);
     }
 
     // Check for uniqueness if required

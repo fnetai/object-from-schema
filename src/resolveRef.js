@@ -34,6 +34,17 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
   // Local reference (e.g., "#/$defs/person")
   if (ref.startsWith('#')) {
     try {
+      // A name and not a path ("#address"): the schema that has it as its $anchor
+      if (ref.length > 1 && !ref.startsWith('#/')) {
+        const anchored = findAnchor(rootSchema, ref.substring(1));
+        if (!anchored) {
+          throw new Error(`Reference ${ref} not found in schema.`);
+        }
+
+        schemaCache.setRef(ref, anchored);
+        return anchored;
+      }
+
       const parts = ref.substring(1).split('/').filter(Boolean);
       let schema = rootSchema;
 
@@ -107,4 +118,26 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
   } catch (error) {
     throw new Error(handleRefError(error, ref));
   }
+}
+
+/**
+ * The schema inside a schema that carries a name as its `$anchor`.
+ *
+ * @param {any} schema - Where to look.
+ * @param {string} name - The anchor, without the `#`.
+ * @param {Set} [seen] - What was looked at, so that a schema that holds itself ends.
+ * @returns {Object|undefined} The schema, or undefined when no schema has that anchor.
+ */
+function findAnchor(schema, name, seen = new Set()) {
+  if (schema === null || typeof schema !== 'object' || seen.has(schema)) return undefined;
+  seen.add(schema);
+
+  if (!Array.isArray(schema) && schema.$anchor === name) return schema;
+
+  for (const value of Object.values(schema)) {
+    const found = findAnchor(value, name, seen);
+    if (found) return found;
+  }
+
+  return undefined;
 }

@@ -17,7 +17,7 @@ This roadmap outlines the planned improvements to fully support JSON Schema in t
 - [x] Implement array constraints (minItems, maxItems, uniqueItems)
 - [x] Add support for object constraints (minProperties, maxProperties)
 - [x] Improve handling of nested arrays and objects
-- [ ] Support for additionalProperties and propertyNames
+- [x] Support for additionalProperties and propertyNames
 - [x] Support for custom x-prompt attributes
 
 ### 1.3 Schema References
@@ -105,6 +105,5 @@ We are currently working on:
 
 - Phase 2.2: Format and Content
 - Phase 4.2: Testing
-- Remaining items from Phase 1.2 (additionalProperties and propertyNames)
 - Remaining items from Phase 2.3 (contains validation)
 - Remaining items from Phase 3.1 (progress indicators and non-interactive mode)

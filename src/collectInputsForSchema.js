@@ -4,8 +4,9 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import processSchemaProperty from "./processSchemaProperty";
 import processArrayItems from "./processArrayItems";
-import processConditional from "./processConditional";
+import processConditional, { conditionalProperties } from "./processConditional";
 import processDependencies from "./processDependencies";
+import processEntries, { hasEntries } from "./processEntries";
 import { validateObject } from './validators';
 import { valueOfChoice } from './choiceValue';
 
@@ -87,6 +88,10 @@ function evaluateCondition(condition, data) {
 export default async function collectInputsForSchema(node, path = '', requiredFields = [], refObject = {}, { rootSchema } = {}) {
   let obj = { ...refObject };  // Start with the refObject if available
 
+  // The properties a root if / then / else decides about are asked when it is known which
+  // of the two holds (see processConditional).
+  const deferred = conditionalProperties(node);
+
   // Process schema properties
   if (node.properties) {
     // Check if we have conditional schemas that might affect which properties to prompt for
@@ -126,6 +131,12 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
         continue;
       }
 
+      // Left for the branch of if / then / else. Its place among the keys is kept.
+      if (deferred.includes(key)) {
+        if (!Object.hasOwn(obj, key)) obj[key] = undefined;
+        continue;
+      }
+
       obj[key] = await processSchemaProperty(key, value, path, conditionalRequiredFields, obj[key], { rootSchema });
       if (obj[key] === undefined) {
         obj[key] = null;  // Convert undefined to null
@@ -133,14 +144,19 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
     }
   }
 
+  // Process the entries of a map (additionalProperties as a schema, patternProperties)
+  if (hasEntries(node)) {
+    await processEntries(node, path, obj, { rootSchema });
+  }
 
   // Process schema arrays (items support)
   if (node.type === 'array' && node.items) {
     // Check if the array has an x-prompt attribute with type multiselect
     if (node['x-prompt'] && node['x-prompt'].type === 'multiselect' && node['x-prompt'].choices) {
       // Use multiselect prompt
-      // At the root the path is empty, and a prompt without a name keeps no answer.
-      const promptName = path.trim() || 'items';
+      // A fixed name: at the root the path is empty, and a prompt without a name keeps no
+      // answer; deeper, the path has dots, and a name with a dot is kept as a path.
+      const promptName = 'items';
       const promptConfig = {
         type: 'multiselect',
         name: promptName,
@@ -225,7 +241,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
 
   // Process conditional schemas (if/then/else)
   if (node.if) {
-    obj = await processConditional(node, path, obj, { rootSchema });
+    obj = await processConditional(node, path, obj, { rootSchema, deferred, requiredFields });
   }
 
   // Process dependencies (dependentRequired and dependentSchemas)

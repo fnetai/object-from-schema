@@ -5,6 +5,7 @@ import processOneOf from './processOneOf';
 import collectInputsForSchema from "./collectInputsForSchema";
 import getPromptType from "./getPromptType";
 import processArrayItems from "./processArrayItems";
+import resolveRef from "./resolveRef";
 
 /**
  * Process a single schema property and collect the corresponding user input.
@@ -27,13 +28,9 @@ export default async ({ path, node, rootSchema }) => {
   const existingValue = undefined;
   const key = 'temp';
 
-  // If the property has a $ref, resolve it from $defs in the root schema
+  // If the property has a $ref, resolve it as everywhere else (a path, an $anchor, a file, a URL)
   if (node.$ref) {
-    const refPath = node.$ref.replace('#/$defs/', '');
-    node = rootSchema.$defs[refPath];
-    if (!node) {
-      throw new Error(`Reference ${node.$ref} not found in $defs.`);
-    }
+    node = await resolveRef(node.$ref, rootSchema);
   }
 
   // If existingValue is provided, use it as the initial value

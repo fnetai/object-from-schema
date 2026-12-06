@@ -40,7 +40,7 @@ with the Flownet CLI 1.28.0; the reference says where 0.1.25 differs.
 
 | Document | Holds |
 | --- | --- |
-| `expert/reference/object-from-schema.md` | the reference: what the node is for, where Flownet uses it, the call (function, flow step, command line), how the schema is walked, the question made for each type, `x-prompt`, `oneOf` / `anyOf` / `allOf`, conditions and dependencies, arrays, `$ref`, existing data (`ref`), the output formats, which JSON Schema keywords are read and which are not, known faults |
+| `expert/reference/object-from-schema.md` | the reference: what the node is for, where Flownet uses it, the call (function, flow step, command line), how the schema is walked, the question made for each type, `x-prompt`, `oneOf` / `anyOf` / `allOf`, conditions and dependencies, arrays, maps, `$ref`, existing data (`ref`), the output formats, which JSON Schema keywords are read and which are not, known faults |
 
 ## Schemas to try
 
@@ -58,6 +58,7 @@ first seven, one after another, in the terminal.
 | `test-conditional.yaml`, `test-dependencies.yaml` | `if` / `then` inside `allOf`; `dependentRequired` |
 | `test-x-prompt.yaml`, `test-multiselect.yaml`, `test-prompt-types.yaml` | `x-prompt` |
 | `test-values.yaml` | an `enum` of numbers, `const`, an optional number, `prefixItems`, a `oneOf` branch that is one value, `x-prompt` choices with a `value` |
+| `test-keywords.yaml` | `title`, `not`, an `enum` and a `minimum` on the items of an array, maps (`additionalProperties`, `patternProperties`), `if` / `then` / `else` at the root, `$anchor`, a `oneOf` of `$ref`s |
 | `test-root-array.yaml` | a schema whose root is an array |
 | `ref-user.yaml`, `ref.yaml`, `ref-project.yaml` | existing data, given as `ref` |
 
