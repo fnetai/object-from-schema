@@ -43,6 +43,10 @@ export default async function processOneOf(node, path, refObject, { rootSchema, 
   if (type_selection) {
     return await processTypeInstance({ path, node: selectedNode, rootSchema });
   }
+  else if (['string', 'number', 'integer', 'boolean'].includes(selectedNode.type) && !selectedNode.properties) {
+    // A branch that is one value, not an object: ask for that value.
+    return await processTypeInstance({ path, node: selectedNode, rootSchema });
+  }
   else {
     const nextRequiredFields = selectedNode.required || [];
     return await collectInputsForSchema(selectedNode, path, nextRequiredFields, refObject, { rootSchema });

@@ -219,7 +219,8 @@ written. What it meets decides what it does:
 | `type: string` | a line of text (`input`) | text |
 | `type: integer`, `type: number` | a number (`numeral`) | number |
 | `type: boolean` | yes or no (`confirm`) | `true` or `false` |
-| `enum` | a list to pick from (`select`) | the chosen text |
+| `enum` | a list to pick from (`select`) | the chosen member of the enum, with its type (the number `2`, not the text `"2"`) |
+| `const` | not asked | the value of `const` |
 
 **The message** is the `description` of the property; without one it is
 `Enter the value for <path>:`. `(required)` is added when the property is in `required`, and
@@ -237,13 +238,13 @@ question stays open.
 | `minLength`, `maxLength`, `pattern` | texts |
 | `format` | `email`, `uri` / `url`, `date` (`YYYY-MM-DD`), `date-time`, `time`, `ipv4`, `ipv6`; another format prints a warning and is not checked |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` | numbers |
-| `enum`, `const` | the answer is one of the values, is the value |
+| `enum` | the answer is one of the values |
 
-**Leaving a question out.** A question that is not required shows
-`Type "__skip" to skip this prompt.` Typing `__skip` gives `null` for that property. Enter on an
-empty optional text gives `null` as well. The word works only where the question takes it as an
-answer: a plain text. A number takes no letters, and a text with a `format` or a `pattern`
-checks the word like any answer; see "Known faults".
+**Leaving a question out.** A question that is not required may be left empty: enter alone
+gives `null` for that property, for a text and for a number, also when the property has a
+`format` or a `pattern`. Such a question also shows `Type "__skip" to skip this prompt.`, and
+the word does the same. A required question refuses an empty answer with
+`This field is required.`
 
 ## `x-prompt`: the question, written by hand
 
@@ -298,14 +299,14 @@ skills:
 | --- | --- |
 | `message` | the question; `(required)` and `[Current: …]` are still added |
 | `type` | the prompt type: `input`, `password`, `confirm`, `toggle`, `select`, `text` … |
-| `choices` | the list of a `select` or `multiselect`; texts, or objects with `name` |
+| `choices` | the list of a `select` or `multiselect`; texts, or objects with `name` (what is shown) and `value` (what the result holds) |
 | `validate` | a function as a text; it takes the place of the checks made from the schema |
 | `initial` | the default; `ref` and `default` of the schema are used when it is not given |
 | any other key | passed on to the question (`hint`, `prefix`, `footer`, `enabled`, `disabled` …) |
 
 For an array, `x-prompt` is read only as `type: multiselect` with `choices`: the array is then
-one question, and the answer is the list of chosen names. Another type on an array (`list`,
-for one) is not used; the array is asked item by item.
+one question, and the answer is the list of the chosen values. Another type on an array
+(`list`, for one) is not used; the array is asked item by item.
 
 ## `oneOf`, `anyOf`, `allOf`
 
@@ -337,7 +338,9 @@ contact:
 branches give (`{ identification: { passport: 'P123', idCard: 'ID9' } }`). `allOf` asks nothing
 of its own: every part is walked, and `required` of each part holds for its properties.
 
-A branch is labelled `Option <n> (<its first property>)`, or with the `$ref` it points to.
+A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or the
+names of its properties, or its type, or the `$ref` it points to. A branch need not be an
+object: one that is a text, a number or a boolean is asked as one question.
 
 ## Conditions and dependencies
 
@@ -399,6 +402,10 @@ Items must be unique
   another.
 - Items that are objects are walked like any object, so each item is a set of questions.
   Items can also be a `$ref`, `oneOf`, `anyOf` or `allOf`.
+- An array given by position (`prefixItems`) asks one question for each place, each of them
+  required: `point: { type: array, prefixItems: [{ type: number }, { type: number }] }` gives
+  `[1.5, 2]`. An array with neither `items` nor `prefixItems` is asked as a list of texts.
+- A schema whose root is an array returns the array.
 
 ## `$ref`
 
@@ -431,10 +438,10 @@ run.
 Read, and run for this document:
 
 `type` (`object`, `array`, `string`, `integer`, `number`, `boolean`), `properties`, `required`,
-`description`, `default`, `enum` of texts, `minLength`, `maxLength`, `pattern`, `format`,
+`description`, `default`, `enum`, `minLength`, `maxLength`, `pattern`, `format`,
 `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `items`, `minItems`,
-`maxItems`, `uniqueItems`, `oneOf`, `anyOf`, `allOf`, `if` / `then` inside `allOf`,
-`dependentRequired`, `$ref`, `$defs`.
+`maxItems`, `uniqueItems`, `prefixItems`, `const`, `oneOf`, `anyOf`, `allOf`, `if` / `then`
+inside `allOf`, `dependentRequired`, `$ref`, `$defs`.
 
 Not read today (`fnetai/object-from-schema#3`):
 
@@ -442,7 +449,6 @@ Not read today (`fnetai/object-from-schema#3`):
 | --- | --- |
 | `title` | not used for the message or for the label of a branch |
 | `additionalProperties`, `patternProperties` | an object that has only these, a map, asks nothing and returns `{}` |
-| `prefixItems` | not read |
 | `enum` and the constraints of `items` | not offered and not checked for an array of texts or numbers |
 | `if` / `then` / `else` at the root of an object | no effect; inside `allOf` it works |
 | `not` | ignored |
@@ -450,25 +456,36 @@ Not read today (`fnetai/object-from-schema#3`):
 
 ## Known faults
 
-Measured with 0.1.25; tracked in `fnetai/object-from-schema#2` and `#4`.
+Measured with the version this document describes; tracked in `fnetai/object-from-schema#4`.
 
 | What you see | Why | Until it is mended |
 | --- | --- | --- |
-| `Value must be of type: integer. (received: "2")` at an `enum` of numbers; the question never closes | the select gives the choice as a text, and the type check refuses it | write the enum as texts, or leave `enum` out and use `minimum` / `maximum` |
-| the result holds `JavaScript` where the schema allows `javascript` | `value` of an `x-prompt` choice is not used; the answer is the `name` | give choices whose `name` is the value |
-| a number left empty is `0` | the number question answers `0` for nothing, and takes no letters, so `__skip` cannot be typed | none: an optional number gets a value |
-| an optional text with `format`, `minLength` or `pattern` refuses enter, and refuses `__skip` too | the check runs on the empty answer and on the word `__skip` | none: the field has to be given a valid value |
-| a schema whose root is an array returns `{ "": [...] }` | the root is treated as a property with no name | wrap the array in an object |
-| `TypeError: Cannot read properties of undefined (reading 'length')` | an array without `items` (only `prefixItems`) becomes a multiselect with no choices | give the array `items` |
-| `const` is asked, and `Unknown JSON Schema type: undefined` is printed | a `const` without `type` is treated as a text to type | add `type` and `default` with the same value |
-| a `oneOf` branch that is a text or a number returns `{}` | only object branches are walked | make each branch an object |
 | an optional array asks for an item | there is no question before the first item | none: the array gets at least one item |
+| a number item of an array that is left empty is `0` | the items of an array are asked without the check for an empty number | type the number |
 | `__back` does nothing | each question is run on its own, so there is no question to go back to | none |
-| an optional text left empty is `null` | the empty answer is kept as `null`, not left out | remove `null` values from the result |
+| an optional answer left empty is `null` | the empty answer is kept as `null`, not left out | remove `null` values from the result |
+| a question does not say which property it belongs to (`Choose the option that best fits:`) | the questions of `oneOf`, `anyOf` and arrays do not carry the name or the `description` of their property | give the branches a `description` |
+
+## Mended after 0.1.25
+
+These hold for 0.1.25 and before, and are gone in the version after it
+(`fnetai/object-from-schema#2`):
+
+| What you saw in 0.1.25 | Now |
+| --- | --- |
+| `Value must be of type: integer. (received: "2")` at an `enum` of numbers; the question never closed | the answer is the number |
+| the result held `JavaScript` where the schema allows `javascript` (`value` of an `x-prompt` choice was not used) | the result holds the value |
+| a number left empty was `0` | a required number is asked again; an optional one is `null` |
+| an optional text with `format`, `minLength` or `pattern` refused enter and `__skip` | both leave it out |
+| a schema whose root is an array returned `{ "": [...] }` | it returns the array |
+| `TypeError: Cannot read properties of undefined (reading 'length')` for an array without `items` | `prefixItems` is asked by position; an array without either is a list of texts |
+| `const` was asked, and `Unknown JSON Schema type: undefined` was printed | the value is taken without a question |
+| a `oneOf` branch that is a text or a number returned `{}` | the branch is asked as one question |
 
 ## What this document was checked with
 
-`@fnet/object-from-schema` 0.1.25 (the `main` branch, built with the Flownet CLI 1.28.0), with
+`@fnet/object-from-schema` as it is after 0.1.25 (the `main` branch with the change of
+`fnetai/object-from-schema#2`, built with the Flownet CLI 1.28.0), and 0.1.25 itself, with
 `@fnet/prompt` 0.2.16, on Node.js 24.12 and macOS. The schemas in `data/` and a set of small
 schemas for single keywords were run in a pseudo terminal; the call from a flow was built with
 `fnet build` and run on Bun 1.4.5. Where the source and a run disagreed, the run is what is

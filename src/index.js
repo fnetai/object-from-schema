@@ -52,7 +52,12 @@ export default async ({ schema, ref, format = "json" }) => {
   }
 
   const requiredFields = schema.required || [];
-  const resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject, { rootSchema: schema });
+  let resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject, { rootSchema: schema });
+
+  // A schema whose root is an array: the walk keeps the items under an empty key.
+  if (schema.type === 'array' && resultObject && Object.keys(resultObject).length === 1 && Object.hasOwn(resultObject, '')) {
+    resultObject = resultObject[''];
+  }
 
   // Convert the resulting object into a YAML document with comments
   const yamlDoc = constructYamlDocument(resultObject, schema);

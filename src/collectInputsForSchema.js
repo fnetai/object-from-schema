@@ -1,3 +1,5 @@
+import fnetPrompt from '@fnet/prompt';
+
 import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import processSchemaProperty from "./processSchemaProperty";
@@ -5,6 +7,7 @@ import processArrayItems from "./processArrayItems";
 import processConditional from "./processConditional";
 import processDependencies from "./processDependencies";
 import { validateObject } from './validators';
+import { valueOfChoice } from './choiceValue';
 
 /**
  * Evaluate a condition schema against data.
@@ -136,9 +139,11 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
     // Check if the array has an x-prompt attribute with type multiselect
     if (node['x-prompt'] && node['x-prompt'].type === 'multiselect' && node['x-prompt'].choices) {
       // Use multiselect prompt
+      // At the root the path is empty, and a prompt without a name keeps no answer.
+      const promptName = path.trim() || 'items';
       const promptConfig = {
         type: 'multiselect',
-        name: path.trim(),
+        name: promptName,
         message: node['x-prompt'].message || `Select items for ${path}:`,
         choices: node['x-prompt'].choices,
         ...(node['x-prompt'].hint ? { hint: node['x-prompt'].hint } : {}),
@@ -147,7 +152,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
       };
 
       const answer = await fnetPrompt([promptConfig]);
-      obj[path.trim()] = answer[path.trim()] || [];
+      obj[path.trim()] = valueOfChoice(node['x-prompt'].choices, answer[promptName] || []);
     } else {
       // Use standard array processing
       obj[path.trim()] = await processArrayItems(node.items, path, { rootSchema, arraySchema: node });

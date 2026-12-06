@@ -18,6 +18,7 @@ import {
   validateConst,
   validateType
 } from './validators';
+import { valueOfChoice, memberOfEnum } from './choiceValue';
 
 // Create a global prompt manager instance
 const promptManager = new PromptManager();
@@ -55,6 +56,11 @@ export default async function processSchemaProperty (key, node, path, requiredFi
     }
   }
 
+  // A const has one possible value: there is nothing to ask.
+  if (node.const !== undefined) {
+    return node.const;
+  }
+
   // If existingValue is provided, use it as the initial value
   const initialValue = existingValue !== undefined ? existingValue : (hasDefault ? defaultValue : undefined);
 
@@ -80,7 +86,7 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       };
 
       const answer = await fnetPrompt([promptConfig]);
-      return answer[key] || [];
+      return valueOfChoice(node['x-prompt'].choices, answer[key] || []);
     } else {
       // Use standard array processing
       return await processArrayItems(node.items, fullPath, {
@@ -92,6 +98,29 @@ export default async function processSchemaProperty (key, node, path, requiredFi
         }
       });
     }
+  }
+
+  // An array given by position (prefixItems): one question for each place.
+  if (node.type === 'array' && Array.isArray(node.prefixItems)) {
+    const tuple = [];
+    for (let index = 0; index < node.prefixItems.length; index++) {
+      const itemKey = `${key}[${index}]`;
+      const existingItem = Array.isArray(existingValue) ? existingValue[index] : undefined;
+      tuple.push(await processSchemaProperty(itemKey, node.prefixItems[index], path, [itemKey], existingItem, { rootSchema }));
+    }
+    return tuple;
+  }
+
+  // An array that says nothing about its items: they are asked as texts.
+  if (node.type === 'array') {
+    return await processArrayItems({ type: 'string' }, fullPath, {
+      rootSchema,
+      arraySchema: {
+        minItems: node.minItems,
+        maxItems: node.maxItems,
+        uniqueItems: node.uniqueItems
+      }
+    });
   }
 
   // Handle oneOf in value
@@ -123,7 +152,18 @@ export default async function processSchemaProperty (key, node, path, requiredFi
   }
 
   // Create a validation function that combines all applicable validators
+  // What the prompt answered, as the value the schema means (see choiceValue.js).
+  const xPromptChoices = node['x-prompt'] && typeof node['x-prompt'] === 'object' ? node['x-prompt'].choices : undefined;
+  const toValue = (answer) => memberOfEnum(node.enum, valueOfChoice(xPromptChoices, answer));
+
   const validateInput = (input) => {
+    input = toValue(input);
+
+    // An answer that is not required may be left empty, or skipped by its word.
+    if (!isRequired && (input === null || input === undefined || input === '' || input === '__skip')) {
+      return true;
+    }
+
     // Required field validation
     if (isRequired && (input === null || input === undefined || input === '')) {
       return 'This field is required.';
@@ -327,10 +367,29 @@ export default async function processSchemaProperty (key, node, path, requiredFi
     }
   }
 
+  // A number question answers 0 when nothing was typed and there is no default. That is not an
+  // answer: a required number is asked again, an optional one is left out.
+  if (promptConfig.type === 'numeral' || promptConfig.type === 'number') {
+    const nothingTyped = (question) => !!question && typeof question.isValue === 'function'
+      && !question.isValue(question.input) && !question.isValue(question.initial);
+
+    const check = promptConfig.validate;
+    promptConfig.validate = function (value, state) {
+      if (nothingTyped(this)) return isRequired ? 'This field is required.' : true;
+      return typeof check === 'function' ? check.call(this, value, state) : true;
+    };
+
+    const given = promptConfig.result;
+    promptConfig.result = function (value) {
+      if (nothingTyped(this)) return '';
+      return typeof given === 'function' ? given.call(this, value) : value;
+    };
+  }
+
   // Use the prompt manager for interactive navigation
   promptManager.addPrompt(promptConfig);
   const results = await promptManager.run();
   promptManager.reset(); // Reset for the next use
 
-  return results[key] !== '' ? results[key] : initialValue;
+  return results[key] !== '' ? toValue(results[key]) : initialValue;
 }

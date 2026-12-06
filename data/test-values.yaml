@@ -1,0 +1,55 @@
+# Values that used to be impossible to enter, or came out against the schema (issue #2).
+#
+#   level     an enum of numbers: the answer is the number 2, not the text "2"
+#   mode      a const: not asked, the value is "fast"
+#   ratio     an optional number: enter leaves it out (null), it does not become 0
+#   port      a required number: enter alone is refused
+#   website   an optional text with a format: enter leaves it out
+#   point     an array given by position (prefixItems): one question for each place
+#   payment   a oneOf with a branch that is one value, not an object
+#   skills    x-prompt choices with a value: the answer is the value, not the name
+type: object
+properties:
+  level:
+    type: integer
+    description: "Level"
+    enum: [1, 2, 3]
+  mode:
+    const: fast
+  ratio:
+    type: number
+    description: "Ratio"
+  port:
+    type: integer
+    description: "Port"
+  website:
+    type: string
+    format: uri
+    description: "Website"
+  point:
+    type: array
+    prefixItems:
+      - type: number
+      - type: number
+  payment:
+    oneOf:
+      - type: object
+        properties:
+          iban:
+            type: string
+            description: "IBAN"
+      - type: string
+        description: "Voucher code"
+  skills:
+    type: array
+    items:
+      type: string
+      enum: [javascript, python]
+    x-prompt:
+      type: multiselect
+      message: "Skills?"
+      choices:
+        - { name: "JavaScript", value: "javascript" }
+        - { name: "Python", value: "python" }
+required:
+  - port

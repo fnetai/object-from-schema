@@ -6,6 +6,7 @@ import collectInputsForSchema from "./collectInputsForSchema";
 import getPromptType from "./getPromptType";
 import resolveRef from "./resolveRef";
 import { validateArray } from './validators';
+import { memberOfEnum } from './choiceValue';
 
 /**
  * Process `items` for array types in a JSON schema.
@@ -70,7 +71,7 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
     };
 
     const answer = await fnetPrompt([promptConfig]);
-    return answer[path] || [];
+    return memberOfEnum(enumValues, answer[path] || []);
   }
 
   while (addMore) {
