@@ -33,8 +33,8 @@ there already is, if any), it asks for each value in a terminal with `@fnet/prom
 the object, as JSON or as YAML with comments. The Flownet CLI uses it for `fnode input` and
 `fnet input`.
 
-The documents describe `@fnet/object-from-schema` 0.1.25, run on Node.js 24.12 with the Flownet
-CLI 1.28.0.
+The documents describe `@fnet/object-from-schema` as it is after 0.1.25, run on Node.js 24.12
+with the Flownet CLI 1.28.0; the reference says where 0.1.25 differs.
 
 ## Documents
 
@@ -57,6 +57,8 @@ first seven, one after another, in the terminal.
 | `test-array-handling.yaml` | arrays of texts, numbers and objects; `minItems`, `maxItems`, `uniqueItems` |
 | `test-conditional.yaml`, `test-dependencies.yaml` | `if` / `then` inside `allOf`; `dependentRequired` |
 | `test-x-prompt.yaml`, `test-multiselect.yaml`, `test-prompt-types.yaml` | `x-prompt` |
+| `test-values.yaml` | an `enum` of numbers, `const`, an optional number, `prefixItems`, a `oneOf` branch that is one value, `x-prompt` choices with a `value` |
+| `test-root-array.yaml` | a schema whose root is an array |
 | `ref-user.yaml`, `ref.yaml`, `ref-project.yaml` | existing data, given as `ref` |
 
 ## Related
