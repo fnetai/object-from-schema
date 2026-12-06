@@ -1,16 +1,69 @@
 import collectInputsForSchema from "./collectInputsForSchema";
+import processSchemaProperty from "./processSchemaProperty";
+
+const namesOf = (branch) => branch !== null && typeof branch === 'object'
+  ? [...(branch.required || []), ...Object.keys(branch.properties || {})]
+  : [];
+
+/**
+ * The properties of the schema that `then` or `else` decide about: the ones they name, by
+ * `required` or by `properties`. They are asked after the condition is known, so that the
+ * branch that holds can say whether they are required and add to what they are.
+ *
+ * A property the `if` reads is not one of them: it has to be answered first.
+ *
+ * @param {Object} schema - The schema containing if/then/else.
+ * @returns {Array<string>} The names, in the order of the schema's properties.
+ */
+export function conditionalProperties(schema) {
+  if (!schema.if || (!schema.then && !schema.else) || !schema.properties) return [];
+
+  const read = namesOf(schema.if);
+  const named = new Set([...namesOf(schema.then), ...namesOf(schema.else)]);
+  return Object.keys(schema.properties).filter(name => named.has(name) && !read.includes(name));
+}
+
+// A branch as it is asked: a property it names takes what the schema says about it, and what
+// the branch says on top. `then: { required: [zip] }` has no properties of its own, so
+// without this there would be nothing to ask.
+//
+// A property that the branch only requires, and that already has its answer (the `if` reads
+// it, so it was asked before), is not asked a second time.
+function branchWithBase(schema, branch, { deferred, data }) {
+  const base = schema.properties || {};
+  const own = branch.properties || {};
+  const named = new Set(namesOf(branch));
+  const answered = (name) => data[name] !== undefined && data[name] !== null && data[name] !== '';
+
+  const properties = {};
+  for (const name of Object.keys(base)) {
+    if (!named.has(name)) continue;
+    if (Object.hasOwn(own, name) || deferred.includes(name) || !answered(name)) {
+      properties[name] = { ...base[name], ...own[name] };
+    }
+  }
+  for (const [name, value] of Object.entries(own)) {
+    if (!Object.hasOwn(base, name)) properties[name] = value;
+  }
+
+  return Object.keys(properties).length > 0 ? { ...branch, properties } : branch;
+}
 
 /**
  * Process conditional schemas (if/then/else) in a JSON schema.
- * 
+ *
  * @param {Object} schema - The schema containing if/then/else.
  * @param {string} path - The current path in the schema.
  * @param {Object} data - The current data object to evaluate against the condition.
  * @param {Object} options - Additional options.
  * @param {Object} options.rootSchema - The root schema to resolve $refs.
+ * @param {Array<string>} [options.deferred] - Properties of the schema that were left for
+ *   the branch (see conditionalProperties); the ones the branch does not name are asked here
+ *   as the schema has them.
+ * @param {Array<string>} [options.requiredFields] - The required fields of the schema.
  * @returns {Promise<Object>} The collected data based on the condition.
  */
-export default async function processConditional(schema, path, data, { rootSchema }) {
+export default async function processConditional(schema, path, data, { rootSchema, deferred = [], requiredFields = [] }) {
   // If there's no if/then/else, return the data as is
   if (!schema.if || (!schema.then && !schema.else)) {
     return data;
@@ -18,33 +71,24 @@ export default async function processConditional(schema, path, data, { rootSchem
 
   // Evaluate the condition against the data
   const conditionMet = evaluateCondition(schema.if, data);
+  const branch = conditionMet ? schema.then : schema.else;
 
-  // If condition is met, process the 'then' schema
-  if (conditionMet && schema.then) {
-    const thenResult = await collectInputsForSchema(
-      schema.then,
-      path,
-      schema.then.required || [],
-      data,
-      { rootSchema }
-    );
-    return { ...data, ...thenResult };
-  }
-  
-  // If condition is not met, process the 'else' schema
-  if (!conditionMet && schema.else) {
-    const elseResult = await collectInputsForSchema(
-      schema.else,
-      path,
-      schema.else.required || [],
-      data,
-      { rootSchema }
-    );
-    return { ...data, ...elseResult };
+  let result = data;
+  if (branch !== null && typeof branch === 'object') {
+    const asked = branchWithBase(schema, branch, { deferred, data });
+    const branchRequired = [...requiredFields.filter(name => namesOf(branch).includes(name)), ...(branch.required || [])];
+    const branchResult = await collectInputsForSchema(asked, path, branchRequired, data, { rootSchema });
+    result = { ...data, ...branchResult };
   }
 
-  // If no matching branch or no branch provided, return the data as is
-  return data;
+  // What the branch did not name is still a property of the schema.
+  const left = deferred.filter(name => !namesOf(branch).includes(name));
+  for (const name of left) {
+    const value = await processSchemaProperty(name, schema.properties[name], path, requiredFields, result[name], { rootSchema });
+    result[name] = value === undefined ? null : value;
+  }
+
+  return result;
 }
 
 /**

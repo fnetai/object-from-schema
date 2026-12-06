@@ -72,7 +72,7 @@ async function processDependentRequired(dependentRequired, path, data, { rootSch
             const answer = await fnetPrompt([
               {
                 type: 'input',
-                name: field,
+                name: 'value',  // not the field: a dot in a name is read as a path
                 message: `Enter value for ${field} (required):`,
                 validate: (input) => {
                   if (input === null || input === undefined || input === '') {
@@ -83,7 +83,7 @@ async function processDependentRequired(dependentRequired, path, data, { rootSch
               }
             ]);
 
-            result[field] = answer[field];
+            result[field] = answer.value;
           }
         }
       }
@@ -153,7 +153,7 @@ async function processLegacyDependencies(dependencies, path, data, { rootSchema 
             const answer = await fnetPrompt([
               {
                 type: 'input',
-                name: field,
+                name: 'value',  // not the field: a dot in a name is read as a path
                 message: `Enter value for ${field} (required):`,
                 validate: (input) => {
                   if (input === null || input === undefined || input === '') {
@@ -164,7 +164,7 @@ async function processLegacyDependencies(dependencies, path, data, { rootSchema 
               }
             ]);
 
-            result[field] = answer[field];
+            result[field] = answer.value;
           }
         }
       }

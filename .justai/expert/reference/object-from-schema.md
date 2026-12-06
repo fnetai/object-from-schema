@@ -13,8 +13,8 @@ summary: |
   for each value in a terminal and returns the object. It covers what the node is for, where
   Flownet uses it (`fnode input`, `fnet input`), the call as a function, as a flow step and from
   the command line, how the schema is walked, the question made for each type, `x-prompt`,
-  `oneOf`, `anyOf`, `allOf`, conditions and dependencies, arrays, `$ref`, existing data given as
-  `ref`, the output formats, which JSON Schema 2020-12 keywords are read and which are not, and
+  `oneOf`, `anyOf`, `allOf`, conditions and dependencies, arrays, maps (`additionalProperties`),
+  `$ref`, existing data given as `ref`, the output formats, which JSON Schema 2020-12 keywords are read and which are not, and
   the known faults.
 
 queries:
@@ -33,6 +33,10 @@ queries:
   - "Does object-from-schema support JSON Schema 2020-12?"
   - "How are oneOf and anyOf asked in the terminal?"
   - "How is an array asked in the terminal?"
+  - "How do I ask for a map of names and values, such as env?"
+  - "How are additionalProperties and patternProperties asked?"
+  - "How does if then else of a JSON Schema change the questions?"
+  - "Is the title of a property used in the question?"
   - "What is the difference between @fnet/prompt and @fnet/object-from-schema?"
 
   # Noun/keyword phrases
@@ -46,6 +50,10 @@ queries:
   - "fnet input"
   - ".fnet/<name>.fnet"
   - "YAML with comments from a schema"
+  - "additionalProperties"
+  - "patternProperties"
+  - "if then else in a schema"
+  - "$anchor"
   - "__skip"
 
   # Imperative/task forms
@@ -54,6 +62,8 @@ queries:
   - "Create an input file for a project"
   - "Give a property a select through x-prompt"
   - "Use an existing file as the defaults"
+  - "Ask for the entries of an env object"
+  - "Require a property only when another has a value"
 
   # Symptoms
   - "Value must be of type: integer. (received: \"2\")"
@@ -66,6 +76,9 @@ queries:
   - "Reference #address not found in schema"
   - "Unknown JSON Schema type: undefined, falling back to 'input'."
   - "an object with additionalProperties comes back empty"
+  - "an array inside an object comes back as [null]"
+  - "a oneOf branch that is a $ref asks nothing"
+  - "Cannot read properties of undefined (reading '$ref')"
 ---
 
 # `@fnet/object-from-schema`
@@ -204,6 +217,7 @@ written. What it meets decides what it does:
 | --- | --- |
 | `type: object` with `properties` | goes into it and walks each property |
 | `type: array` with `items` | asks for the items one by one |
+| `additionalProperties` as a schema, `patternProperties` | asks for entries: a name, then its value |
 | `oneOf` | asks which one (a select), then walks that branch |
 | `anyOf` | asks which ones (a multiselect), walks each chosen branch and merges the results |
 | `allOf` | walks every part and merges the results |
@@ -222,8 +236,8 @@ written. What it meets decides what it does:
 | `enum` | a list to pick from (`select`) | the chosen member of the enum, with its type (the number `2`, not the text `"2"`) |
 | `const` | not asked | the value of `const` |
 
-**The message** is the `description` of the property; without one it is
-`Enter the value for <path>:`. `(required)` is added when the property is in `required`, and
+**The message** is the `description` of the property, or its `title` when it has no
+description; without either it is `Enter the value for <path>:`. `(required)` is added when the property is in `required`, and
 `[Current: <value>]` when there is a default.
 
 **The default** is the value in `ref` if there is one, otherwise `default` of the schema. Enter
@@ -239,6 +253,7 @@ question stays open.
 | `format` | `email`, `uri` / `url`, `date` (`YYYY-MM-DD`), `date-time`, `time`, `ipv4`, `ipv6`; another format prints a warning and is not checked |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` | numbers |
 | `enum` | the answer is one of the values |
+| `not` | the answer does not fit the schema written there: `not: { enum: [admin, root] }` refuses `admin` with `Value must not be one of: admin, root.` It is read for the keywords of this table |
 
 **Leaving a question out.** A question that is not required may be left empty: enter alone
 gives `null` for that property, for a text and for a number, also when the property has a
@@ -306,7 +321,8 @@ skills:
 
 For an array, `x-prompt` is read only as `type: multiselect` with `choices`: the array is then
 one question, and the answer is the list of the chosen values. Another type on an array
-(`list`, for one) is not used; the array is asked item by item.
+(`input` or `list`, for one) is not used; the array is asked item by item. On an object,
+`x-prompt` is not read at all (`fnetai/object-from-schema#7`).
 
 ## `oneOf`, `anyOf`, `allOf`
 
@@ -338,9 +354,26 @@ contact:
 branches give (`{ identification: { passport: 'P123', idCard: 'ID9' } }`). `allOf` asks nothing
 of its own: every part is walked, and `required` of each part holds for its properties.
 
-A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or the
-names of its properties, or its type, or the `$ref` it points to. A branch need not be an
-object: one that is a text, a number or a boolean is asked as one question.
+A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or its
+`title`, or the names of its properties, or its type. A branch need not be an object: one that
+is a text, a number or a boolean is asked as one question.
+
+A branch can be a `$ref`. It is then the schema it points to: that schema's `description` or
+`title` is the label (the `$ref` itself when it has neither), and its properties are what is
+asked.
+
+```yaml
+payment:
+  oneOf:
+    - $ref: "#/$defs/card"        # title: Card
+    - $ref: "#bank"               # $anchor: bank, title: Bank transfer
+```
+
+```text
+? Choose the option that best fits: …
+❯ Option 1 (Card)
+  Option 2 (Bank transfer)
+```
 
 ## Conditions and dependencies
 
@@ -367,6 +400,40 @@ allOf:
 Choosing `company` asks for the company name and the tax ID and returns
 `{ userType: 'company', companyName: 'Acme', taxId: 'T1' }`. The source tests `const`, `enum`,
 `type` and `required` in a condition; `const` is the one that was run.
+
+**`if` / `then` / `else` at the root of an object.** A property that `then` or `else` names
+(in `required` or in `properties`) is asked after the others, when it is known which of the two
+holds. The branch that holds decides: what it requires is asked as required, and what it says
+about a property is added to what the schema says. A property that only the other branch
+names is still a property of the schema, so it is asked last, as the schema has it.
+
+```yaml
+type: object
+properties:
+  country: { type: string, enum: [US, NL] }
+  zip: { type: string }
+  postcode: { type: string }
+if:
+  properties: { country: { const: US } }
+then:
+  required: [zip]
+else:
+  required: [postcode]
+```
+
+```text
+✔ Enter the value for country: · NL
+✔ Enter the value for postcode: (required) · 1011AB
+✔ Enter the value for zip: ·
+{ country: 'NL', postcode: '1011AB', zip: null }
+```
+
+With `US` it is `zip` that is required and asked first. To ask a property only in one case,
+write it in `properties` of `then` or `else` and not in those of the schema: a branch's own
+properties are asked only when that branch holds.
+
+The two forms differ in one thing. Inside `allOf`, a property that no matching branch requires
+is not asked at all; at the root it is asked, as optional.
 
 **`dependentRequired`.** The properties that depend on another are asked only when that one has
 a value that counts as yes:
@@ -400,22 +467,65 @@ Items must be unique
   goes on to the next item; at `maxItems` it stops (both from the source).
 - With `uniqueItems`, an item that is already there is refused, and the node offers to enter
   another.
+- An item is held to its schema as a property is. `enum` makes each item a select, and
+  `minimum`, `pattern`, `format` and the other checks of a leaf are run on it:
+  `ports[0]: Input must be greater than or equal to 1024.`
 - Items that are objects are walked like any object, so each item is a set of questions.
-  Items can also be a `$ref`, `oneOf`, `anyOf` or `allOf`.
+  Items can also be a `$ref`, `oneOf`, `anyOf` or `allOf`. A `$ref` to one value (a text, a
+  number, a yes or no) is asked as that value.
 - An array given by position (`prefixItems`) asks one question for each place, each of them
   required: `point: { type: array, prefixItems: [{ type: number }, { type: number }] }` gives
   `[1.5, 2]`. An array with neither `items` nor `prefixItems` is asked as a list of texts.
 - A schema whose root is an array returns the array.
+
+## Maps: `additionalProperties`, `patternProperties`
+
+A map is an object whose names the schema does not list: the schema says what a value is, and
+the one who answers gives the names. `env` is the usual one.
+
+```yaml
+env:
+  type: object
+  additionalProperties:
+    type: string
+```
+
+```text
+✔ Do you want to add an entry to env? (y/N) · true
+✔ Name of the entry in env: · NODE_ENV
+✔ Enter the value for env.NODE_ENV: (required) · production
+✔ Do you want to add another entry to env? (y/N) · false
+{ env: { NODE_ENV: 'production' } }
+```
+
+Each entry is a yes or no, a name and a value. Enter at the first question leaves the map
+empty (`{}`), which is what the node returned for a map before it read these keywords.
+
+- **The value** is asked by its schema like any property: a text, a number with a `minimum`,
+  an `enum`, an object with properties of its own, an array.
+- **`patternProperties`** gives a schema by the shape of the name. The first pattern that
+  fits the name decides; a name that fits none takes `additionalProperties`. With
+  `additionalProperties: false` such a name is refused: `The name must match one of: ^[a-z]+$`.
+  With nothing said about other names, their value is asked as a text.
+- **The name** must not be empty and must not be there already (`env already has NODE_ENV.`).
+  `propertyNames` is checked for it (`pattern` and `maxLength` were run; `minLength` and
+  `enum` go the same way). A name may hold a dot (`a.b`).
+- **`minProperties`, `maxProperties`.** Below the least number the next entry is asked without
+  the yes or no; at the most the node stops asking.
+- The entries come after the `properties` of the same object.
+- `additionalProperties: true`, or leaving it out, describes no entry and asks nothing.
+- Entries that `ref` already holds are kept as they are; they are not asked again.
 
 ## `$ref`
 
 | Form | Read from |
 | --- | --- |
 | `#/$defs/name`, `#/any/path` | the same schema |
+| `#name` | the schema inside the same schema that has `$anchor: name` |
 | a file path | that file |
 | `http://`, `https://` | that URL |
 
-The first form was run; the file and URL forms are in the source (`src/resolveRef.js`) and were
+The first two forms were run; the file and URL forms are in the source (`src/resolveRef.js`) and were
 not run. A schema may refer to itself (`data/test-7.yaml`: a group of commands holds groups of commands);
 the node follows as deep as the answers go.
 
@@ -438,21 +548,22 @@ run.
 Read, and run for this document:
 
 `type` (`object`, `array`, `string`, `integer`, `number`, `boolean`), `properties`, `required`,
-`description`, `default`, `enum`, `minLength`, `maxLength`, `pattern`, `format`,
-`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `items`, `minItems`,
-`maxItems`, `uniqueItems`, `prefixItems`, `const`, `oneOf`, `anyOf`, `allOf`, `if` / `then`
-inside `allOf`, `dependentRequired`, `$ref`, `$defs`.
+`title`, `description`, `default`, `enum`, `minLength`, `maxLength`, `pattern`, `format`,
+`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `not`, `items`,
+`minItems`, `maxItems`, `uniqueItems`, `prefixItems`, `additionalProperties`,
+`patternProperties`, `propertyNames`, `minProperties` and `maxProperties` of a map, `const`,
+`oneOf`, `anyOf`, `allOf`, `if` / `then` / `else` at the root of an object, `if` / `then`
+inside `allOf`, `dependentRequired`, `$ref`, `$anchor`, `$defs`.
 
 Not read today (`fnetai/object-from-schema#3`):
 
 | Keyword | What happens |
 | --- | --- |
-| `title` | not used for the message or for the label of a branch |
-| `additionalProperties`, `patternProperties` | an object that has only these, a map, asks nothing and returns `{}` |
-| `enum` and the constraints of `items` | not offered and not checked for an array of texts or numbers |
-| `if` / `then` / `else` at the root of an object | no effect; inside `allOf` it works |
-| `not` | ignored |
-| `$anchor` | `$ref: "#name"` fails with `Reference #name not found in schema` |
+| `type` as a list (`[string, "null"]`) | the question is a line of text, with `Unknown JSON Schema type` printed |
+| `not` on an object or an array | ignored; `not` is read for one value only |
+| `contains`, `unevaluatedProperties`, `readOnly`, `examples`, `$dynamicRef` | ignored |
+
+The last two rows are from the source; they were not run one by one.
 
 ## Known faults
 
@@ -464,12 +575,14 @@ Measured with the version this document describes; tracked in `fnetai/object-fro
 | a number item of an array that is left empty is `0` | the items of an array are asked without the check for an empty number | type the number |
 | `__back` does nothing | each question is run on its own, so there is no question to go back to | none |
 | an optional answer left empty is `null` | the empty answer is kept as `null`, not left out | remove `null` values from the result |
+| an `x-prompt` on an object, or one with a `type` other than `multiselect` on an array, changes nothing | it is not read there (`fnetai/object-from-schema#7`) | none: the array is asked item by item, the object property by property |
 | a question does not say which property it belongs to (`Choose the option that best fits:`) | the questions of `oneOf`, `anyOf` and arrays do not carry the name or the `description` of their property | give the branches a `description` |
 
 ## Mended after 0.1.25
 
 These hold for 0.1.25 and before, and are gone in the version after it
-(`fnetai/object-from-schema#2`):
+(`fnetai/object-from-schema#2`; the last five rows were found while the keywords of
+`fnetai/object-from-schema#3` were added):
 
 | What you saw in 0.1.25 | Now |
 | --- | --- |
@@ -481,11 +594,30 @@ These hold for 0.1.25 and before, and are gone in the version after it
 | `TypeError: Cannot read properties of undefined (reading 'length')` for an array without `items` | `prefixItems` is asked by position; an array without either is a list of texts |
 | `const` was asked, and `Unknown JSON Schema type: undefined` was printed | the value is taken without a question |
 | a `oneOf` branch that is a text or a number returned `{}` | the branch is asked as one question |
+| an array of texts or numbers inside an object came back as `[null]`: `{ a: { tags: [null] } }` | the items are kept |
+| a property whose name has a dot (`"dotted.key"`) came back as `null` | the answer is kept |
+| a `oneOf` or `anyOf` branch written as a `$ref` asked nothing and returned `{}` | the schema it points to is asked |
+| `Cannot read properties of undefined (reading '$ref')` for a `oneOf` item of an array that points anywhere but `#/$defs/...` | every form of `$ref` is read there |
+| an array whose `items` is a `$ref` to a number or a text returned `[{}]` | the item is asked as that value |
+
+## Read after 0.1.25
+
+These keywords were not read in 0.1.25 and before, and are read in the version after it
+(`fnetai/object-from-schema#3`):
+
+| Keyword | In 0.1.25 | Now |
+| --- | --- | --- |
+| `title` | not used | the message of a property without `description`, the label of a branch without one |
+| `additionalProperties` as a schema, `patternProperties` | a map asked nothing and returned `{}` | the entries are asked: a name, then its value |
+| `enum` and the constraints of `items` | each item was a free text, not checked | the item is a select, or is checked like a property |
+| `if` / `then` / `else` at the root of an object | a branch that only says `required` had no effect: every property was asked as optional. A branch with `properties` of its own was asked | the branch that holds says what is required, also for the properties of the schema |
+| `not` | ignored | checked for one value |
+| `$anchor` | `Reference #name not found in schema` | `$ref: "#name"` finds the schema |
 
 ## What this document was checked with
 
-`@fnet/object-from-schema` as it is after 0.1.25 (the `main` branch with the change of
-`fnetai/object-from-schema#2`, built with the Flownet CLI 1.28.0), and 0.1.25 itself, with
+`@fnet/object-from-schema` as it is after 0.1.25 (the `main` branch with the changes of
+`fnetai/object-from-schema#2` and `#3`, built with the Flownet CLI 1.28.0), and 0.1.25 itself, with
 `@fnet/prompt` 0.2.16, on Node.js 24.12 and macOS. The schemas in `data/` and a set of small
 schemas for single keywords were run in a pseudo terminal; the call from a flow was built with
 `fnet build` and run on Bun 1.4.5. Where the source and a run disagreed, the run is what is

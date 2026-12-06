@@ -2,6 +2,7 @@ import fnetPrompt from '@fnet/prompt';
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from './processSchemaProperty';
 import processTypeInstance from './processTypeInstance';
+import resolveBranches from './resolveBranches';
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
@@ -12,14 +13,19 @@ import processTypeInstance from './processTypeInstance';
  * @returns {Promise<Object>} The collected input for the selected option.
  */
 export default async function processOneOf(node, path, refObject, { rootSchema, type_selection } = {}) {
+  // A branch that is a $ref is asked as the schema it points to
+  const branches = await resolveBranches(node.oneOf, rootSchema);
+
   const choices = node.oneOf.map((option, index) => {
+    const branch = branches[index];
     const propertiesHint = Object.keys(option.properties || {}).join(', ');  // Get property names for the option hint
-    const description = option.description || propertiesHint || option.type || option.$ref || 'No description available';
+    const description = option.description || option.title || branch.description || branch.title
+      || propertiesHint || option.type || option.$ref || 'No description available';
     return {
       name: `Option ${index + 1} (${description})`,  // Use description or properties to describe the option
       value: index,
       description: option.description || `Properties: ${propertiesHint}`,
-      node: option,
+      node: branch,
     };
   });
 

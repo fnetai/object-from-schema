@@ -1,0 +1,73 @@
+# The keywords read after 0.1.25: title, not, the constraints and the enum of items, maps
+# (additionalProperties, patternProperties), if / then / else at the root, $anchor, and a
+# oneOf whose branches are $refs.
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type: object
+properties:
+  name:
+    type: string
+    title: Service name
+    not:
+      enum: [admin, root]
+  country:
+    type: string
+    title: Country
+    enum: [US, NL]
+  zip:
+    type: string
+    title: ZIP code
+  postcode:
+    type: string
+    title: Postcode
+  ports:
+    type: array
+    items:
+      type: integer
+      minimum: 1024
+  flags:
+    type: array
+    items:
+      type: string
+      enum: [debug, trace, quiet]
+    uniqueItems: true
+  env:
+    type: object
+    additionalProperties:
+      type: string
+  labels:
+    type: object
+    patternProperties:
+      "^x-":
+        type: string
+    additionalProperties: false
+  payment:
+    oneOf:
+      - $ref: "#/$defs/card"
+      - $ref: "#bank"
+required: [name]
+if:
+  properties:
+    country:
+      const: US
+then:
+  required: [zip]
+else:
+  required: [postcode]
+$defs:
+  card:
+    title: Card
+    type: object
+    properties:
+      number:
+        type: string
+        title: Card number
+    required: [number]
+  transfer:
+    $anchor: bank
+    title: Bank transfer
+    type: object
+    properties:
+      iban:
+        type: string
+        title: IBAN
+    required: [iban]

@@ -7,21 +7,18 @@ import getPromptType from "./getPromptType";
 import processArrayItems from "./processArrayItems";
 import resolveRef from "./resolveRef";
 import PromptManager from "./promptManager";
-import { formatError, handleValidationError } from "./errorHandler";
-import {
-  validateString,
-  validateNumber,
-  validateArray,
-  validateObject,
-  validateFormat,
-  validateEnum,
-  validateConst,
-  validateType
-} from './validators';
+import { formatError } from "./errorHandler";
+import checkValue from './checkValue';
+import { hasEntries } from './processEntries';
 import { valueOfChoice, memberOfEnum } from './choiceValue';
 
 // Create a global prompt manager instance
 const promptManager = new PromptManager();
+
+// The name of a question is where its answer is kept, and a dot in it is read as a path: the
+// answer of a property called `a.b` would be kept as `{ a: { b } }` and not found again. The
+// key of a property is therefore not used as the name of its question.
+const PROMPT_NAME = 'value';
 
 /**
  * Process a single schema property and collect the corresponding user input.
@@ -64,8 +61,8 @@ export default async function processSchemaProperty (key, node, path, requiredFi
   // If existingValue is provided, use it as the initial value
   const initialValue = existingValue !== undefined ? existingValue : (hasDefault ? defaultValue : undefined);
 
-  // Handle nested objects
-  if (node.type === 'object') {
+  // Handle nested objects, and a map that does not say it is one
+  if (node.type === 'object' || (node.type === undefined && hasEntries(node))) {
     const nextRequiredFields = node.required || [];
     return await collectInputsForSchema(node, `${fullPath}.`, nextRequiredFields, existingValue || {}, { rootSchema });
   }
@@ -77,7 +74,7 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       // Use multiselect prompt
       const promptConfig = {
         type: 'multiselect',
-        name: key,
+        name: PROMPT_NAME,
         message: node['x-prompt'].message || `Select items for ${fullPath}:`,
         choices: node['x-prompt'].choices,
         ...(node['x-prompt'].hint ? { hint: node['x-prompt'].hint } : {}),
@@ -86,7 +83,7 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       };
 
       const answer = await fnetPrompt([promptConfig]);
-      return valueOfChoice(node['x-prompt'].choices, answer[key] || []);
+      return valueOfChoice(node['x-prompt'].choices, answer[PROMPT_NAME] || []);
     } else {
       // Use standard array processing
       return await processArrayItems(node.items, fullPath, {
@@ -172,97 +169,7 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       return 'This field is required.';
     }
 
-    // Type validation
-    const typeValidation = validateType(input, node.type);
-    if (typeValidation !== true) {
-      return handleValidationError(typeValidation, {
-        path: fullPath,
-        value: input,
-        constraint: `type: ${Array.isArray(node.type) ? node.type.join(', ') : node.type}`
-      });
-    }
-
-    // Format validation for strings
-    if (node.format && typeof input === 'string') {
-      const formatValidation = validateFormat(input, node.format);
-      if (formatValidation !== true) {
-        return handleValidationError(formatValidation, {
-          path: fullPath,
-          value: input,
-          constraint: `format: ${node.format}`
-        });
-      }
-    }
-
-    // String-specific validations
-    if (node.type === 'string' && typeof input === 'string') {
-      const stringValidation = validateString(input, {
-        minLength: node.minLength,
-        maxLength: node.maxLength,
-        pattern: node.pattern
-      });
-      if (stringValidation !== true) {
-        return handleValidationError(stringValidation, {
-          path: fullPath,
-          value: input,
-          constraint: `string constraints: ${JSON.stringify({
-            minLength: node.minLength,
-            maxLength: node.maxLength,
-            pattern: node.pattern
-          })}`
-        });
-      }
-    }
-
-    // Number-specific validations
-    if ((node.type === 'number' || node.type === 'integer') && typeof input === 'number') {
-      const numberValidation = validateNumber(input, {
-        minimum: node.minimum,
-        maximum: node.maximum,
-        exclusiveMinimum: node.exclusiveMinimum,
-        exclusiveMaximum: node.exclusiveMaximum,
-        multipleOf: node.multipleOf
-      });
-      if (numberValidation !== true) {
-        return handleValidationError(numberValidation, {
-          path: fullPath,
-          value: input,
-          constraint: `numeric constraints: ${JSON.stringify({
-            minimum: node.minimum,
-            maximum: node.maximum,
-            exclusiveMinimum: node.exclusiveMinimum,
-            exclusiveMaximum: node.exclusiveMaximum,
-            multipleOf: node.multipleOf
-          })}`
-        });
-      }
-    }
-
-    // Enum validation
-    if (node.enum) {
-      const enumValidation = validateEnum(input, node.enum);
-      if (enumValidation !== true) {
-        return handleValidationError(enumValidation, {
-          path: fullPath,
-          value: input,
-          constraint: `enum: [${node.enum.map(v => JSON.stringify(v)).join(', ')}]`
-        });
-      }
-    }
-
-    // Const validation
-    if (node.const !== undefined) {
-      const constValidation = validateConst(input, node.const);
-      if (constValidation !== true) {
-        return handleValidationError(constValidation, {
-          path: fullPath,
-          value: input,
-          constraint: `const: ${JSON.stringify(node.const)}`
-        });
-      }
-    }
-
-    return true;
+    return checkValue(node, input, fullPath);
   };
 
   // Prepare choices for enum if applicable
@@ -278,8 +185,8 @@ export default async function processSchemaProperty (key, node, path, requiredFi
   // Handle primitive types
   const promptConfig = {
     type: promptType,
-    name: key,
-    message: `${node.description || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
+    name: PROMPT_NAME,
+    message: `${node.description || node.title || `Enter the value for ${fullPath}:`}${isRequired ? ' (required)' : ''}${initialValue !== undefined ? ` [Current: ${initialValue}]` : ''}`,
     initial: initialValue,
     validate: validateInput,
     required: isRequired
@@ -387,9 +294,10 @@ export default async function processSchemaProperty (key, node, path, requiredFi
   }
 
   // Use the prompt manager for interactive navigation
+  promptConfig.name = PROMPT_NAME;
   promptManager.addPrompt(promptConfig);
   const results = await promptManager.run();
   promptManager.reset(); // Reset for the next use
 
-  return results[key] !== '' ? toValue(results[key]) : initialValue;
+  return results[PROMPT_NAME] !== '' ? toValue(results[PROMPT_NAME]) : initialValue;
 }
