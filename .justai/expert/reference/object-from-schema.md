@@ -595,9 +595,9 @@ Measured with the version this document describes; tracked in `fnetai/object-fro
 | an optional answer left empty is `null` | the empty answer is kept as `null`, not left out | remove `null` values from the result |
 | an `x-prompt` on an object, or one with a `type` other than `multiselect` on an array, changes nothing | it is not read there (`fnetai/object-from-schema#7`) | none: the array is asked item by item, the object property by property |
 
-## Mended after 0.1.25
+## Mended in 0.1.26
 
-These hold for 0.1.25 and before, and are gone in the version after it
+These hold for 0.1.25 and before, and are gone in 0.1.26
 (`fnetai/object-from-schema#2`; the five rows after those were found while the keywords of
 `fnetai/object-from-schema#3` were added; the last three are from `fnetai/object-from-schema#4`):
 
@@ -620,9 +620,9 @@ These hold for 0.1.25 and before, and are gone in the version after it
 | a dependent field was asked as `Enter value for cardCVV (required):`, as a text whatever its type; inside a nested object its checks were not run | it is asked as the property it is |
 | an error wrote the constraint out after the message: `(constraint: string constraints: {"minLength":8,...})` | the message, and what was received |
 
-## Read after 0.1.25
+## Read from 0.1.26
 
-These keywords were not read in 0.1.25 and before, and are read in the version after it
+These keywords were not read in 0.1.25 and before, and are read from 0.1.26 on
 (`fnetai/object-from-schema#3`):
 
 | Keyword | In 0.1.25 | Now |
@@ -636,9 +636,10 @@ These keywords were not read in 0.1.25 and before, and are read in the version a
 
 ## What this document was checked with
 
-`@fnet/object-from-schema` as it is after 0.1.25 (the `main` branch with the changes of
+`@fnet/object-from-schema` 0.1.26 (first as the `main` branch with the changes of
 `fnetai/object-from-schema#2` and `#3`, built with the Flownet CLI 1.28.0), and 0.1.25 itself, with
 `@fnet/prompt` 0.2.16, on Node.js 24.12 and macOS. The schemas in `data/` and a set of small
 schemas for single keywords were run in a pseudo terminal; the call from a flow was built with
 `fnet build` and run on Bun 1.4.5. Where the source and a run disagreed, the run is what is
-written.
+written. The build that was published as 0.1.26 was run once more on the schemas in `data/`,
+with `@fnet/prompt` 0.2.17 and the same keys: the same transcripts.

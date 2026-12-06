@@ -33,7 +33,7 @@ there already is, if any), it asks for each value in a terminal with `@fnet/prom
 the object, as JSON or as YAML with comments. The Flownet CLI uses it for `fnode input` and
 `fnet input`.
 
-The documents describe `@fnet/object-from-schema` as it is after 0.1.25, run on Node.js 24.12
+The documents describe `@fnet/object-from-schema` 0.1.26, run on Node.js 24.12
 with the Flownet CLI 1.28.0; the reference says where 0.1.25 differs.
 
 ## Documents
