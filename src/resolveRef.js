@@ -26,20 +26,25 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
   // Add this ref to the chain
   const newRefChain = [...refChain, ref];
 
-  // Check if we've already resolved this reference in the cache
-  const cachedRef = schemaCache.getRef(ref);
+  // Check if we've already resolved this reference in the cache.
+  // Local refs are scoped to rootSchema; file refs are keyed by absolute resolved path.
+  const isLocal = ref.startsWith('#');
+  const isRemote = ref.startsWith('http://') || ref.startsWith('https://');
+  const filePath = (!isLocal && !isRemote) ? path.resolve(cwd, ref) : null;
+  const cacheKey = isLocal ? ref : (isRemote ? ref : filePath);
+  const cachedRef = schemaCache.getRef(cacheKey, isLocal ? rootSchema : undefined);
   if (cachedRef) {
     return cachedRef;
   }
 
   // Local reference (e.g., "#/$defs/person" or "#address")
-  if (ref.startsWith('#')) {
+  if (isLocal) {
     try {
       const resolved = resolveLocalRef(rootSchema, ref);
       if (!resolved.ok) {
         throw new Error(resolved.reason);
       }
-      schemaCache.setRef(ref, resolved.target);
+      schemaCache.setRef(ref, resolved.target, rootSchema);
       return resolved.target;
     } catch (error) {
       throw new Error(handleRefError(error, ref));
@@ -47,7 +52,7 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
   }
 
   // Remote reference (e.g., "http://example.com/schema.json")
-  if (ref.startsWith('http://') || ref.startsWith('https://')) {
+  if (isRemote) {
     try {
       const response = await fetch(ref);
       if (!response.ok) {
@@ -75,7 +80,7 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
         schema = await resolveRef(schema.$ref, schema, { cwd, refChain: newRefChain });
       }
 
-      schemaCache.setRef(ref, schema);
+      schemaCache.setRef(cacheKey, schema);
       return schema;
     } catch (error) {
       throw new Error(handleRefError(error, ref));
@@ -84,7 +89,6 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
 
   // File reference (e.g., "./schema.json" or "../schemas/person.yaml")
   try {
-    const filePath = path.resolve(cwd, ref);
     const { parsed } = await fnetYaml({ file: filePath });
 
     // Process any $refs in the loaded schema
@@ -93,11 +97,11 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
         cwd: path.dirname(filePath),
         refChain: newRefChain
       });
-      schemaCache.setRef(ref, resolvedSchema);
+      schemaCache.setRef(cacheKey, resolvedSchema);
       return resolvedSchema;
     }
 
-    schemaCache.setRef(ref, parsed);
+    schemaCache.setRef(cacheKey, parsed);
     return parsed;
   } catch (error) {
     throw new Error(handleRefError(error, ref));

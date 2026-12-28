@@ -12,27 +12,45 @@ class SchemaCache {
    */
   reset() {
     this.refs = new Map();
+    this.localRefs = new WeakMap();
     this.validations = new Map();
     this.processedSchemas = new Map();
   }
 
   /**
    * Gets a cached reference.
-   * 
-   * @param {string} ref - The reference to get.
+   * Local (`#...`) refs are scoped to `rootSchema`; remote/file refs use `ref` (callers pass resolved path for files).
+   *
+   * @param {string} ref - The reference key to get.
+   * @param {Object} [rootSchema] - The root schema owning a local `#` reference.
    * @returns {Object|undefined} The cached reference or undefined if not found.
    */
-  getRef(ref) {
+  getRef(ref, rootSchema) {
+    if (typeof ref === 'string' && ref.startsWith('#')) {
+      if (!rootSchema || typeof rootSchema !== 'object') return undefined;
+      return this.localRefs.get(rootSchema)?.get(ref);
+    }
     return this.refs.get(ref);
   }
 
   /**
    * Sets a cached reference.
-   * 
-   * @param {string} ref - The reference to set.
+   *
+   * @param {string} ref - The reference key to set.
    * @param {Object} schema - The schema to cache.
+   * @param {Object} [rootSchema] - The root schema owning a local `#` reference.
    */
-  setRef(ref, schema) {
+  setRef(ref, schema, rootSchema) {
+    if (typeof ref === 'string' && ref.startsWith('#')) {
+      if (!rootSchema || typeof rootSchema !== 'object') return;
+      let bucket = this.localRefs.get(rootSchema);
+      if (!bucket) {
+        bucket = new Map();
+        this.localRefs.set(rootSchema, bucket);
+      }
+      bucket.set(ref, schema);
+      return;
+    }
     this.refs.set(ref, schema);
   }
 
