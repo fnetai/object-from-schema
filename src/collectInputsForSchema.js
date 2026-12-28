@@ -4,7 +4,7 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import processSchemaProperty from "./processSchemaProperty";
 import processArrayItems from "./processArrayItems";
-import processConditional, { conditionalProperties, allOfConditionalState, conditionHolds } from "./processConditional";
+import processConditional, { conditionalProperties, allOfConditionalState, conditionHolds, namesOf } from "./processConditional";
 import processDependencies from "./processDependencies";
 import processEntries, { hasEntries } from "./processEntries";
 import { validateObject } from './validators';
@@ -139,12 +139,14 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
         if (conditionMet && subSchema.then) {
           // If condition is met, process the 'then' schema
           const thenSchema = { ...subSchema.then };
+          const ownIf = new Set(namesOf(subSchema.if));
+          const answered = (k) => obj[k] !== undefined && obj[k] !== null && obj[k] !== '';
 
           // If the 'then' schema only has 'required' but no properties, add the properties from the parent schema
           if (thenSchema.required && !thenSchema.properties && node.properties) {
             thenSchema.properties = {};
             for (const requiredProp of thenSchema.required) {
-              if (node.properties[requiredProp]) {
+              if (node.properties[requiredProp] && !(ownIf.has(requiredProp) && answered(requiredProp))) {
                 thenSchema.properties[requiredProp] = node.properties[requiredProp];
               }
             }
@@ -155,12 +157,14 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
         } else if (!conditionMet && subSchema.else) {
           // If condition is not met, process the 'else' schema
           const elseSchema = { ...subSchema.else };
+          const ownIf = new Set(namesOf(subSchema.if));
+          const answered = (k) => obj[k] !== undefined && obj[k] !== null && obj[k] !== '';
 
           // If the 'else' schema only has 'required' but no properties, add the properties from the parent schema
           if (elseSchema.required && !elseSchema.properties && node.properties) {
             elseSchema.properties = {};
             for (const requiredProp of elseSchema.required) {
-              if (node.properties[requiredProp]) {
+              if (node.properties[requiredProp] && !(ownIf.has(requiredProp) && answered(requiredProp))) {
                 elseSchema.properties[requiredProp] = node.properties[requiredProp];
               }
             }

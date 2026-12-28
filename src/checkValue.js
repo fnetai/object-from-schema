@@ -105,14 +105,32 @@ function resolveAnyLocalRef(rootSchema, ref) {
   return resolved;
 }
 
+function compilePatternFallback(val) {
+  if (typeof val !== 'string') return { kind: 'invalid' };
+  try {
+    new RegExp(val, 'u');
+    return { kind: 'unicode' };
+  } catch {
+    try {
+      return { kind: 'plain', re: new RegExp(val) };
+    } catch {
+      return { kind: 'invalid' };
+    }
+  }
+}
+
 function createRefCtx(rootSchema) {
   const defs = {};
   const mapped = new Map();
+  const probes = [];
+  const plainPatterns = [];
   let counter = 0;
 
   return {
     rootSchema,
     defs,
+    probes,
+    plainPatterns,
     rewriteRef(ref) {
       if (typeof ref !== 'string' || !ref.startsWith('#')) return null;
       if (mapped.has(ref)) return mapped.get(ref);
@@ -121,6 +139,8 @@ function createRefCtx(rootSchema) {
       const key = `__ofs_ref_${counter++}`;
       const newRef = `#/$defs/${key}`;
       mapped.set(ref, newRef);
+      // Register placeholder before recursing so recursive $refs resolve once all defs are built.
+      defs[key] = {};
       defs[key] = sanitizeNode(res.target, this, { topLevelValue: false });
       return newRef;
     },
@@ -142,7 +162,7 @@ function tryCompileSub(sub, refCtx) {
   }
 }
 
-function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = false } = {}) {
+function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = false, pathSegs = [] } = {}) {
   if (typeof node === 'boolean') return node;
   if (!isObj(node)) return node;
 
@@ -153,13 +173,14 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
 
   for (const [key, val] of entries) {
     if (key === 'pattern') {
-      if (typeof val === 'string') {
-        try {
-          new RegExp(val, 'u');
-          out.pattern = val;
-        } catch {
-          warnOnce(`pattern:${val}`, `Invalid regex pattern: ${val}`);
-        }
+      const compiled = compilePatternFallback(val);
+      if (compiled.kind === 'unicode') {
+        out.pattern = val;
+      } else if (compiled.kind === 'plain') {
+        // Keep pattern valid without /u flag out of @fnet/schema's /u-only model and check directly.
+        refCtx.plainPatterns.push({ pathSegs, pattern: val, re: compiled.re, isNot: false });
+      } else {
+        warnOnce(`pattern:${val}`, `Invalid regex pattern: ${val}`);
       }
       continue;
     }
@@ -173,12 +194,9 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
     if (key === '$ref') {
       const rewritten = refCtx.rewriteRef(val);
       if (rewritten) {
-        const probe = tryCompileSub({ $ref: rewritten }, refCtx);
-        if (probe === true) {
-          out.$ref = rewritten;
-        } else {
-          warnOnce(`ref:${val}:${probe}`, `Warning: could not resolve $ref "${val}" (${probe})`);
-        }
+        out.$ref = rewritten;
+        // Defer probing until all recursive definitions in refCtx.defs are populated.
+        refCtx.probes.push({ owner: out, key: '$ref', raw: val, sub: { $ref: rewritten } });
       } else {
         warnOnce(`ref:${val}`, `Warning: could not resolve $ref "${val}"`);
       }
@@ -187,22 +205,37 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
 
     if (key === 'not') {
       if (!isCheckableNot(val)) continue;
-      const cleanNot = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false });
-      if (isObj(cleanNot) && !isCheckableNot(cleanNot)) continue;
-      const probe = tryCompileSub(cleanNot, refCtx);
-      if (probe === true) {
-        out.not = cleanNot;
-      } else {
-        warnOnce(`not:${probe}`, `Warning: could not evaluate "not" schema (${probe})`);
+      const beforePlain = refCtx.plainPatterns.length;
+      const cleanNot = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
+      const addedPlain = refCtx.plainPatterns.splice(beforePlain);
+      for (const p of addedPlain) p.isNot = true;
+      refCtx.plainPatterns.push(...addedPlain);
+      const hasPlain = addedPlain.length > 0;
+      if (isObj(cleanNot) && !isCheckableNot(cleanNot)) {
+        // Never emit empty `not: {}`; any plain-only regex fallback is already in refCtx.plainPatterns.
+        continue;
+      }
+      out.not = cleanNot;
+      refCtx.probes.push({ owner: out, key: 'not', raw: 'not', sub: cleanNot });
+      continue;
+    }
+
+    if (key === 'properties') {
+      if (isObj(val)) {
+        const subMap = {};
+        for (const [pk, pv] of Object.entries(val)) {
+          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs: [...pathSegs, pk] });
+        }
+        out[key] = subMap;
       }
       continue;
     }
 
-    if (key === 'properties' || key === 'patternProperties' || key === 'dependentSchemas') {
+    if (key === 'patternProperties' || key === 'dependentSchemas') {
       if (isObj(val)) {
         const subMap = {};
         for (const [pk, pv] of Object.entries(val)) {
-          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false });
+          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
         }
         out[key] = subMap;
       }
@@ -211,20 +244,20 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
 
     if (key === 'allOf' || key === 'anyOf' || key === 'oneOf' || key === 'prefixItems') {
       if (Array.isArray(val)) {
-        out[key] = val.map((item) => sanitizeNode(item, refCtx, { pickValueOnly: false, topLevelValue: false }));
+        out[key] = val.map((item) => sanitizeNode(item, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs }));
       }
       continue;
     }
 
     if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames' || key === 'contains' || key === 'if' || key === 'then' || key === 'else') {
-      out[key] = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false });
+      out[key] = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
       continue;
     }
 
     if (key === 'dependencies' && isObj(val)) {
       const deps = {};
       for (const [dk, dv] of Object.entries(val)) {
-        deps[dk] = Array.isArray(dv) ? dv : sanitizeNode(dv, refCtx, { pickValueOnly: false, topLevelValue: false });
+        deps[dk] = Array.isArray(dv) ? dv : sanitizeNode(dv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
       }
       out[key] = deps;
       continue;
@@ -236,6 +269,22 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
   return out;
 }
 
+function checkPlainPattern(entry, rootVal) {
+  let cur = rootVal;
+  for (const seg of entry.pathSegs) {
+    if (!isObj(cur) || !Object.hasOwn(cur, seg)) return null;
+    cur = cur[seg];
+  }
+  if (typeof cur !== 'string') return null;
+  const matches = entry.re.test(cur);
+  if (entry.isNot ? matches : !matches) {
+    return entry.isNot
+      ? { instancePath: '', schemaPath: '#/not', keyword: 'not', params: {}, message: 'must NOT be valid' }
+      : { instancePath: '', schemaPath: '#/pattern', keyword: 'pattern', params: { pattern: entry.pattern }, message: `must match pattern "${entry.pattern}"` };
+  }
+  return null;
+}
+
 /**
  * Build an `@fnet/schema` model for a single value schema or condition schema, dropping only
  * individual keywords that fail to compile (with a single warning) while keeping all others.
@@ -243,24 +292,46 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
  * @param {object|boolean} schema
  * @param {object} [rootSchema]
  * @param {{ pickValueOnly?: boolean, topLevelValue?: boolean }} [options]
- * @returns {{ model: object|null, empty: boolean }}
+ * @returns {{ model: object|null, empty: boolean, plainPatterns: Array<object> }}
  */
 export function buildSafeModel(schema, rootSchema, { pickValueOnly = false, topLevelValue = false } = {}) {
   const refCtx = createRefCtx(rootSchema);
   const clean = sanitizeNode(schema, refCtx, { pickValueOnly, topLevelValue });
+
+  // Run deferred probes now that every reachable definition in refCtx.defs is populated.
+  for (const p of refCtx.probes) {
+    const probe = tryCompileSub(p.sub, refCtx);
+    if (probe !== true) {
+      if (p.key === '$ref') {
+        warnOnce(`ref:${p.raw}:${probe}`, `Warning: could not resolve $ref "${p.raw}" (${probe})`);
+      } else {
+        warnOnce(`not:${probe}`, `Warning: could not evaluate "not" schema (${probe})`);
+      }
+      delete p.owner[p.key];
+    }
+  }
+
   if (typeof clean === 'boolean') {
-    return { model: buildSchemaModel(clean, { useDefaults: false }), empty: false };
+    return { model: buildSchemaModel(clean, { useDefaults: false }), empty: false, plainPatterns: [] };
   }
   if (!isObj(clean) || Object.keys(clean).length === 0) {
-    return { model: null, empty: true };
+    return { model: null, empty: refCtx.plainPatterns.length === 0, plainPatterns: refCtx.plainPatterns };
   }
   try {
-    return { model: buildSchemaModel(refCtx.wrap(clean), { useDefaults: false }), empty: false };
+    return { model: buildSchemaModel(refCtx.wrap(clean), { useDefaults: false }), empty: false, plainPatterns: refCtx.plainPatterns };
   } catch (err) {
     const msg = err?.message || String(err);
     warnOnce(`schema:${msg}`, `Warning: could not validate schema (${msg})`);
-    return { model: null, empty: true };
+    return { model: null, empty: refCtx.plainPatterns.length === 0, plainPatterns: refCtx.plainPatterns };
   }
+}
+
+export function checkPlainPatterns(plainPatterns, value) {
+  for (const entry of plainPatterns) {
+    const fault = checkPlainPattern(entry, value);
+    if (fault) return fault;
+  }
+  return null;
 }
 
 function formatSimpleNot(node, path) {
@@ -293,7 +364,7 @@ function firstFaultFor(node, input, rootSchema) {
   if (input === null || input === undefined) return null;
   if (!node || typeof node !== 'object') return null;
 
-  const { model } = buildSafeModel(node, rootSchema, { pickValueOnly: true, topLevelValue: true });
+  const { model, plainPatterns } = buildSafeModel(node, rootSchema, { pickValueOnly: true, topLevelValue: true });
   if (model) {
     try {
       const faults = check(model, input);
@@ -304,6 +375,9 @@ function firstFaultFor(node, input, rootSchema) {
       return null;
     }
   }
+
+  const plainFault = checkPlainPatterns(plainPatterns, input);
+  if (plainFault) return plainFault;
 
   if (typeof input === 'string' && isRelaxedFormat(node.format) && !checkRelaxedFormat(node.format, input)) {
     const reportedFormat = node.format === 'url' ? 'uri' : node.format;

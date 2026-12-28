@@ -258,4 +258,101 @@ describe('review regression cases (chained conditions, partial faults, $ref/bool
     expect(r.result).toEqual({ site: 'go', note: 'ok' });
     expect(r.transcript.join('\n')).toContain('Invalid regex pattern: (');
   }, 30_000);
+
+  test('non-unicode regex patterns (valid without /u) enforce at top level, in not, and in if', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        emailish: { type: 'string', pattern: '^[\\w-\\.]+$' },
+        notEsc: { type: 'string', not: { pattern: '^\\_a' } },
+        flag: { type: 'string', pattern: '^a\\-b$' },
+        extra: { type: 'string' },
+      },
+      if: { properties: { flag: { pattern: '^a\\-b$' } } },
+      then: { required: ['extra'] },
+    };
+    const r = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for emailish:', send: 'bad!\r' },
+        { wait: 'must match pattern', send: '\x7f\x7f\x7f\x7fa.b-c\r' },
+        { wait: 'Enter the value for notEsc:', send: '_abc\r' },
+        { wait: 'notEsc: must not match the forbidden form', send: '\x7f\x7f\x7f\x7fok\r' },
+        { wait: 'Enter the value for flag:', send: 'a-b\r' },
+        { wait: 'Enter the value for extra: (required)', send: 'triggered\r' },
+      ],
+    });
+    expect(r.status).toBe(0);
+    expect(r.result).toEqual({ emailish: 'a.b-c', notEsc: 'ok', flag: 'a-b', extra: 'triggered' });
+    expect(r.transcript.join('\n')).not.toContain('Invalid regex pattern');
+  }, 30_000);
+
+  test('recursive $ref inside condition evaluates deep structure cleanly', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        note: { type: 'string' },
+      },
+      if: { properties: { n: { $ref: '#/$defs/bigTree' } } },
+      then: { required: ['note'] },
+      $defs: {
+        bigTree: {
+          type: 'object',
+          properties: {
+            val: { type: 'integer', minimum: 10 },
+            kids: { type: 'array', items: { $ref: '#/$defs/bigTree' } },
+          },
+          required: ['val'],
+        },
+      },
+    };
+    const rOk = runScriptedCase({
+      schema,
+      ref: { n: { val: 10, kids: [{ val: 12, kids: [{ val: 20 }] }] } },
+      steps: [
+        { wait: 'Enter the value for note: (required)', send: 'all-big\r' },
+      ],
+    });
+    expect(rOk.status).toBe(0);
+    expect(rOk.result.note).toBe('all-big');
+    expect(rOk.transcript.join('\n')).not.toContain('could not resolve');
+
+    const rDeepBad = runScriptedCase({
+      schema,
+      ref: { n: { val: 10, kids: [{ val: 12, kids: [{ val: 5 }] }] } },
+      steps: [
+        { wait: 'Enter the value for note:', send: '\r' },
+      ],
+    });
+    expect(rDeepBad.status).toBe(0);
+    expect(rDeepBad.result.note).toBeNull();
+    expect(rDeepBad.transcript.join('\n')).not.toContain('Enter the value for note: (required)');
+    expect(rDeepBad.transcript.join('\n')).not.toContain('could not resolve');
+  }, 30_000);
+
+  test('optional property read by its own if and listed in then.required is asked once', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['x', 'y'] },
+        extra: { type: 'string' },
+      },
+      allOf: [
+        {
+          if: { properties: { kind: { const: 'x' } } },
+          then: { required: ['kind', 'extra'] },
+        },
+      ],
+    };
+    const r = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for kind:', send: '\r' },
+        { wait: 'Enter the value for extra: (required)', send: 'once\r' },
+      ],
+    });
+    expect(r.status).toBe(0);
+    expect(r.result).toEqual({ kind: 'x', extra: 'once' });
+    expect(r.transcript.filter((l) => l.includes('✔ Enter the value for kind:')).length).toBe(1);
+  }, 30_000);
 });

@@ -1,7 +1,7 @@
 import { check } from '@fnet/schema';
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from "./processSchemaProperty";
-import { buildSafeModel, warnOnce } from './checkValue';
+import { buildSafeModel, checkPlainPatterns, warnOnce } from './checkValue';
 
 export const namesOf = (branch) => branch !== null && typeof branch === 'object'
   ? [...(branch.required || []), ...Object.keys(branch.properties || {})]
@@ -169,13 +169,16 @@ export function conditionHolds(condition, data, { rootSchema } = {}) {
     }
   }
 
-  const { model, empty } = buildSafeModel(condition, rootSchema, { pickValueOnly: false, topLevelValue: false });
-  if (empty || !model) return true;
-  try {
-    return check(model, cleaned).length === 0;
-  } catch (err) {
-    const msg = err?.message || String(err);
-    warnOnce(`condition:${msg}`, `Warning: could not evaluate condition schema (${msg})`);
-    return false;
+  const { model, empty, plainPatterns } = buildSafeModel(condition, rootSchema, { pickValueOnly: false, topLevelValue: false });
+  if (empty) return true;
+  if (model) {
+    try {
+      if (check(model, cleaned).length > 0) return false;
+    } catch (err) {
+      const msg = err?.message || String(err);
+      warnOnce(`condition:${msg}`, `Warning: could not evaluate condition schema (${msg})`);
+      return false;
+    }
   }
+  return checkPlainPatterns(plainPatterns, cleaned) === null;
 }
