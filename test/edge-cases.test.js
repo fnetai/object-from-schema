@@ -355,4 +355,59 @@ describe('review regression cases (chained conditions, partial faults, $ref/bool
     expect(r.result).toEqual({ kind: 'x', extra: 'once' });
     expect(r.transcript.filter((l) => l.includes('✔ Enter the value for kind:')).length).toBe(1);
   }, 30_000);
+
+  test('non-unicode patterns inside composite not, anyOf, and $ref behave accurately and warn when dropped', () => {
+    // 1. not: { pattern: '^a\\-b', minLength: 3 } with 'xyz' -> accepted; 'a-b' -> refused
+    const r1 = runScriptedCase({
+      schema: { type: 'object', properties: { s: { type: 'string', not: { pattern: '^a\\-b', minLength: 3 } } } },
+      steps: [
+        { wait: 'Enter the value for s:', send: 'a-b\r' },
+        { wait: 's: must not match the forbidden form', send: '\x7f\x7f\x7fxyz\r' },
+      ],
+    });
+    expect(r1.status).toBe(0);
+    expect(r1.result).toEqual({ s: 'xyz' });
+
+    // 2. not: { pattern: '^a\\-', minLength: 3 } with 'a-' -> accepted (fails minLength)
+    const r2 = runScriptedCase({
+      schema: { type: 'object', properties: { s: { type: 'string', not: { pattern: '^a\\-', minLength: 3 } } } },
+      steps: [{ wait: 'Enter the value for s:', send: 'a-\r' }],
+    });
+    expect(r2.status).toBe(0);
+    expect(r2.result).toEqual({ s: 'a-' });
+
+    // 3. if a: { anyOf: [{ pattern: '^a\\-b$' }, { const: 'q' }] } with 'q' -> holds (warns about non-u in branch)
+    const r3 = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: { a: { type: 'string' }, b: { type: 'string' } },
+        if: { properties: { a: { anyOf: [{ pattern: '^a\\-b$' }, { const: 'q' }] } } },
+        then: { required: ['b'] },
+      },
+      steps: [
+        { wait: 'Enter the value for a:', send: 'q\r' },
+        { wait: 'Enter the value for b: (required)', send: 'yes\r' },
+      ],
+    });
+    expect(r3.status).toBe(0);
+    expect(r3.result).toEqual({ a: 'q', b: 'yes' });
+    expect(r3.transcript.join('\n')).toContain('not valid in Unicode mode');
+
+    // 4. if a: { $ref: <pattern '^a\\-b$'> } warns explicitly when non-u pattern is dropped in $ref
+    const r4 = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: { a: { type: 'string' }, b: { type: 'string' } },
+        if: { properties: { a: { $ref: '#/$defs/p' } } },
+        then: { required: ['b'] },
+        $defs: { p: { pattern: '^a\\-b$' } },
+      },
+      steps: [
+        { wait: 'Enter the value for a:', send: 'zzz\r' },
+        { wait: 'Enter the value for b: (required)', send: 'seen\r' },
+      ],
+    });
+    expect(r4.status).toBe(0);
+    expect(r4.transcript.join('\n')).toContain('not valid in Unicode mode');
+  }, 30_000);
 });

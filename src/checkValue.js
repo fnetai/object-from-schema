@@ -141,7 +141,7 @@ function createRefCtx(rootSchema) {
       mapped.set(ref, newRef);
       // Register placeholder before recursing so recursive $refs resolve once all defs are built.
       defs[key] = {};
-      defs[key] = sanitizeNode(res.target, this, { topLevelValue: false });
+      defs[key] = sanitizeNode(res.target, this, { topLevelValue: false, conjunctive: false });
       return newRef;
     },
     wrap(schema) {
@@ -162,13 +162,13 @@ function tryCompileSub(sub, refCtx) {
   }
 }
 
-function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = false, pathSegs = [] } = {}) {
+function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = false, pathSegs = [], conjunctive = true } = {}) {
   if (typeof node === 'boolean') return node;
   if (!isObj(node)) return node;
 
   const out = {};
   const entries = pickValueOnly
-    ? VALUE_KEYWORDS.filter((k) => node[k] !== undefined).map((k) => [k, node[k]])
+    ? VALUE_KEYWORDS.filter((k) => k !== 'not' && node[k] !== undefined).map((k) => [k, node[k]])
     : Object.entries(node);
 
   for (const [key, val] of entries) {
@@ -176,9 +176,11 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
       const compiled = compilePatternFallback(val);
       if (compiled.kind === 'unicode') {
         out.pattern = val;
+      } else if (compiled.kind === 'plain' && conjunctive) {
+        // Apply non-/u regex directly only where every rule is conjunctive (root and nested properties).
+        refCtx.plainPatterns.push({ pathSegs, pattern: val, re: compiled.re });
       } else if (compiled.kind === 'plain') {
-        // Keep pattern valid without /u flag out of @fnet/schema's /u-only model and check directly.
-        refCtx.plainPatterns.push({ pathSegs, pattern: val, re: compiled.re, isNot: false });
+        warnOnce(`pattern-nonu:${val}`, `Warning: pattern "${val}" is not valid in Unicode mode and was skipped in this branch or $ref.`);
       } else {
         warnOnce(`pattern:${val}`, `Invalid regex pattern: ${val}`);
       }
@@ -205,16 +207,8 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
 
     if (key === 'not') {
       if (!isCheckableNot(val)) continue;
-      const beforePlain = refCtx.plainPatterns.length;
-      const cleanNot = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
-      const addedPlain = refCtx.plainPatterns.splice(beforePlain);
-      for (const p of addedPlain) p.isNot = true;
-      refCtx.plainPatterns.push(...addedPlain);
-      const hasPlain = addedPlain.length > 0;
-      if (isObj(cleanNot) && !isCheckableNot(cleanNot)) {
-        // Never emit empty `not: {}`; any plain-only regex fallback is already in refCtx.plainPatterns.
-        continue;
-      }
+      const cleanNot = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs, conjunctive: false });
+      if (isObj(cleanNot) && !isCheckableNot(cleanNot)) continue;
       out.not = cleanNot;
       refCtx.probes.push({ owner: out, key: 'not', raw: 'not', sub: cleanNot });
       continue;
@@ -224,7 +218,7 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
       if (isObj(val)) {
         const subMap = {};
         for (const [pk, pv] of Object.entries(val)) {
-          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs: [...pathSegs, pk] });
+          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs: [...pathSegs, pk], conjunctive });
         }
         out[key] = subMap;
       }
@@ -235,29 +229,36 @@ function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = fal
       if (isObj(val)) {
         const subMap = {};
         for (const [pk, pv] of Object.entries(val)) {
-          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
+          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs, conjunctive: false });
         }
         out[key] = subMap;
       }
       continue;
     }
 
-    if (key === 'allOf' || key === 'anyOf' || key === 'oneOf' || key === 'prefixItems') {
+    if (key === 'allOf') {
       if (Array.isArray(val)) {
-        out[key] = val.map((item) => sanitizeNode(item, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs }));
+        out[key] = val.map((item) => sanitizeNode(item, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs, conjunctive }));
+      }
+      continue;
+    }
+
+    if (key === 'anyOf' || key === 'oneOf' || key === 'prefixItems') {
+      if (Array.isArray(val)) {
+        out[key] = val.map((item) => sanitizeNode(item, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs, conjunctive: false }));
       }
       continue;
     }
 
     if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames' || key === 'contains' || key === 'if' || key === 'then' || key === 'else') {
-      out[key] = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
+      out[key] = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs, conjunctive: false });
       continue;
     }
 
     if (key === 'dependencies' && isObj(val)) {
       const deps = {};
       for (const [dk, dv] of Object.entries(val)) {
-        deps[dk] = Array.isArray(dv) ? dv : sanitizeNode(dv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs });
+        deps[dk] = Array.isArray(dv) ? dv : sanitizeNode(dv, refCtx, { pickValueOnly: false, topLevelValue: false, pathSegs, conjunctive: false });
       }
       out[key] = deps;
       continue;
@@ -276,11 +277,14 @@ function checkPlainPattern(entry, rootVal) {
     cur = cur[seg];
   }
   if (typeof cur !== 'string') return null;
-  const matches = entry.re.test(cur);
-  if (entry.isNot ? matches : !matches) {
-    return entry.isNot
-      ? { instancePath: '', schemaPath: '#/not', keyword: 'not', params: {}, message: 'must NOT be valid' }
-      : { instancePath: '', schemaPath: '#/pattern', keyword: 'pattern', params: { pattern: entry.pattern }, message: `must match pattern "${entry.pattern}"` };
+  if (!entry.re.test(cur)) {
+    return {
+      instancePath: '',
+      schemaPath: '#/pattern',
+      keyword: 'pattern',
+      params: { pattern: entry.pattern },
+      message: `must match pattern "${entry.pattern}"`,
+    };
   }
   return null;
 }
@@ -364,7 +368,7 @@ function firstFaultFor(node, input, rootSchema) {
   if (input === null || input === undefined) return null;
   if (!node || typeof node !== 'object') return null;
 
-  const { model, plainPatterns } = buildSafeModel(node, rootSchema, { pickValueOnly: true, topLevelValue: true });
+  const { model, empty, plainPatterns } = buildSafeModel(node, rootSchema, { pickValueOnly: true, topLevelValue: true });
   if (model) {
     try {
       const faults = check(model, input);
@@ -388,6 +392,27 @@ function firstFaultFor(node, input, rootSchema) {
       params: { format: reportedFormat },
       message: `must match format "${reportedFormat}"`,
     };
+  }
+
+  // Evaluate top-level `not` recursively so plain patterns, `url`, and short `time`/`date-time`
+  // behave identically inside `not` as outside.
+  if (node.not !== undefined && isCheckableNot(node.not)) {
+    if (typeof node.not === 'boolean') {
+      if (node.not === true) {
+        return { instancePath: '', schemaPath: '#/not', keyword: 'not', params: {}, message: 'must NOT be valid' };
+      }
+    } else if (isObj(node.not)) {
+      const rawNotSafe = buildSafeModel(node.not, rootSchema, { pickValueOnly: true, topLevelValue: true });
+      const notHasRelaxed = typeof input === 'string' && isRelaxedFormat(node.not.format);
+      const notHasNot = node.not.not !== undefined && isCheckableNot(node.not.not);
+      // Skip `not` if every checkable keyword inside `node.not` was dropped as uncompilable (e.g. missing $ref).
+      if (!rawNotSafe.empty || notHasRelaxed || notHasNot) {
+        const sub = { ...(node.type !== undefined ? { type: node.type } : {}), ...node.not };
+        if (firstFaultFor(sub, input, rootSchema) === null) {
+          return { instancePath: '', schemaPath: '#/not', keyword: 'not', params: {}, message: 'must NOT be valid' };
+        }
+      }
+    }
   }
 
   return null;
