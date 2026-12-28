@@ -383,9 +383,10 @@ payment:
 
 ## Conditions and dependencies
 
-**`if` / `then` inside `allOf`.** The properties named by `if` are asked first. Then the
-condition is tried against the answers, and the properties that the matching `then` requires
-are asked, as required. Properties that no matching branch requires are not asked.
+**`if` / `then` inside `allOf`.** Properties are sorted into three groups:
+1. Properties read by any `if` are asked in the first walk, in the order of `properties`, whether required or not.
+2. Properties named only by `then` or `else` (and not required by the schema) are deferred and asked only when the matching branch names them. A property in `then` or `else` that is also required by the schema is asked in the first walk.
+3. Properties named by none of `if`, `then`, or `else` are ordinary properties and are asked in the first walk.
 
 ```yaml
 type: object
@@ -438,8 +439,10 @@ With `US` it is `zip` that is required and asked first. To ask a property only i
 write it in `properties` of `then` or `else` and not in those of the schema: a branch's own
 properties are asked only when that branch holds.
 
-The two forms differ in one thing. Inside `allOf`, a property that no matching branch requires
-is not asked at all; at the root it is asked, as optional.
+The two forms differ in one thing. Inside `allOf`, a group-2 property (named only by a branch and
+not required by the schema) is not asked when no matching branch names it; at the root it is
+asked, as optional. Ordinary properties named by none of `if`, `then`, or `else` are asked in
+the first walk in both forms.
 
 **`dependentRequired`.** The properties that depend on another are asked only when that one has
 a value that counts as yes:

@@ -4,7 +4,7 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import processSchemaProperty from "./processSchemaProperty";
 import processArrayItems from "./processArrayItems";
-import processConditional, { conditionalProperties } from "./processConditional";
+import processConditional, { conditionalProperties, allOfConditionalState } from "./processConditional";
 import processDependencies from "./processDependencies";
 import processEntries, { hasEntries } from "./processEntries";
 import { validateObject } from './validators';
@@ -120,9 +120,11 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
       }
     }
 
+    const { deferred: allOfDeferred } = allOfConditionalState(node, conditionalRequiredFields);
+
     for (const [key, value] of Object.entries(node.properties)) {
-      // Skip properties that are not required by any condition if we have conditional schemas
-      if (node.allOf && node.allOf.some(s => s.if) && !conditionalRequiredFields.includes(key) && key !== 'userType') {
+      // Group 2: named only by allOf then/else (not read by any if, not required by the schema)
+      if (allOfDeferred.has(key)) {
         continue;
       }
 

@@ -1,9 +1,40 @@
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from "./processSchemaProperty";
 
-const namesOf = (branch) => branch !== null && typeof branch === 'object'
+export const namesOf = (branch) => branch !== null && typeof branch === 'object'
   ? [...(branch.required || []), ...Object.keys(branch.properties || {})]
   : [];
+
+/**
+ * Partition an object's properties when `allOf` contains `if` / `then` / `else` subschemas.
+ *
+ * - Group 1 (read by an `if`): asked in the first walk, required or not.
+ * - Group 2 (named only by `then` / `else` and not required by the schema): deferred until a
+ *   matching branch names them.
+ * - Group 3 (named by none of them): ordinary properties asked in the first walk.
+ *
+ * @param {Object} schema - The object schema.
+ * @param {Array<string>} [requiredFields] - Required property names for the object.
+ * @returns {{ ifRead: Set<string>, deferred: Set<string> }}
+ */
+export function allOfConditionalState(schema, requiredFields = []) {
+  const ifRead = new Set();
+  const branchNamed = new Set();
+  const conds = Array.isArray(schema?.allOf)
+    ? schema.allOf.filter((s) => s && typeof s === 'object' && s.if)
+    : [];
+  for (const sub of conds) {
+    for (const name of namesOf(sub.if)) ifRead.add(name);
+    for (const name of namesOf(sub.then)) branchNamed.add(name);
+    for (const name of namesOf(sub.else)) branchNamed.add(name);
+  }
+  const required = new Set(requiredFields);
+  const deferred = new Set();
+  for (const name of branchNamed) {
+    if (!ifRead.has(name) && !required.has(name)) deferred.add(name);
+  }
+  return { ifRead, deferred };
+}
 
 /**
  * The properties of the schema that `then` or `else` decide about: the ones they name, by
