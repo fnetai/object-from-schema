@@ -1,5 +1,7 @@
+import { buildSchemaModel, check } from '@fnet/schema';
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from "./processSchemaProperty";
+import { warnOnce } from './checkValue';
 
 export const namesOf = (branch) => branch !== null && typeof branch === 'object'
   ? [...(branch.required || []), ...Object.keys(branch.properties || {})]
@@ -101,7 +103,7 @@ export default async function processConditional(schema, path, data, { rootSchem
   }
 
   // Evaluate the condition against the data
-  const conditionMet = evaluateCondition(schema.if, data);
+  const conditionMet = conditionHolds(schema.if, data);
   const branch = conditionMet ? schema.then : schema.else;
 
   let result = data;
@@ -122,66 +124,50 @@ export default async function processConditional(schema, path, data, { rootSchem
   return result;
 }
 
+function admitsNull(subSchema) {
+  if (!subSchema || typeof subSchema !== 'object') return false;
+  if (subSchema.const === null) return true;
+  if (Array.isArray(subSchema.enum) && subSchema.enum.includes(null)) return true;
+  if (subSchema.type === 'null') return true;
+  if (Array.isArray(subSchema.type) && subSchema.type.includes('null')) return true;
+  if (subSchema.nullable === true) return true;
+  return false;
+}
+
 /**
- * Evaluate a condition schema against data.
- * This is a simplified implementation that checks if the data matches the properties in the condition.
- * 
+ * Evaluate a JSON Schema `if` condition against collected `data` using `@fnet/schema`.
+ *
+ * Keeps one deliberate difference from JSON Schema 2020-12: a property named by `if` that has
+ * no answer (absent or `undefined`, or `null` unless the condition admits `null`) makes the
+ * condition NOT hold.
+ *
  * @param {Object} condition - The condition schema to evaluate.
- * @param {Object} data - The data to evaluate against.
- * @returns {boolean} Whether the condition is met.
+ * @param {Object} data - The data collected so far.
+ * @returns {boolean} Whether the condition holds.
  */
-function evaluateCondition(condition, data) {
-  // If condition has properties, check if data matches those properties
-  if (condition.properties) {
-    for (const [key, value] of Object.entries(condition.properties)) {
-      // Check for const value
-      if (value.const !== undefined) {
-        if (data[key] !== value.const) {
-          return false;
-        }
-      }
-      
-      // Check for enum values
-      if (value.enum) {
-        if (!value.enum.includes(data[key])) {
-          return false;
-        }
-      }
-      
-      // Check for type
-      if (value.type) {
-        const type = Array.isArray(value.type) ? value.type : [value.type];
-        
-        // Check if the data type matches any of the allowed types
-        const typeMatches = type.some(t => {
-          switch (t) {
-            case 'string': return typeof data[key] === 'string';
-            case 'number': return typeof data[key] === 'number' && !isNaN(data[key]);
-            case 'integer': return typeof data[key] === 'number' && !isNaN(data[key]) && Number.isInteger(data[key]);
-            case 'boolean': return typeof data[key] === 'boolean';
-            case 'array': return Array.isArray(data[key]);
-            case 'object': return typeof data[key] === 'object' && data[key] !== null && !Array.isArray(data[key]);
-            case 'null': return data[key] === null;
-            default: return false;
-          }
-        });
-        
-        if (!typeMatches) {
-          return false;
-        }
-      }
+export function conditionHolds(condition, data) {
+  if (!condition || typeof condition !== 'object') return false;
+  const obj = data && typeof data === 'object' ? data : {};
+
+  if (condition.properties && typeof condition.properties === 'object') {
+    for (const [key, propSchema] of Object.entries(condition.properties)) {
+      if (!Object.hasOwn(obj, key) || obj[key] === undefined) return false;
+      if (obj[key] === null && !admitsNull(propSchema)) return false;
     }
   }
-  
-  // If condition has required fields, check if they exist in the data
-  if (condition.required) {
-    for (const field of condition.required) {
-      if (data[field] === undefined) {
-        return false;
-      }
+  if (Array.isArray(condition.required)) {
+    for (const key of condition.required) {
+      if (!Object.hasOwn(obj, key) || obj[key] === undefined) return false;
+      if (obj[key] === null && !admitsNull(condition.properties?.[key])) return false;
     }
   }
-  
-  // If we've made it this far, the condition is met
-  return true;
+
+  try {
+    const model = buildSchemaModel(condition, { useDefaults: false });
+    return check(model, obj).length === 0;
+  } catch (err) {
+    const msg = err?.message || String(err);
+    warnOnce(`condition:${msg}`, `Warning: could not evaluate condition schema (${msg})`);
+    return false;
+  }
 }

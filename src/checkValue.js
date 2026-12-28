@@ -1,107 +1,137 @@
-import { handleValidationError } from './errorHandler';
-import {
-  validateString,
-  validateNumber,
-  validateFormat,
-  validateEnum,
-  validateConst,
-  validateType
-} from './validators';
+import { buildSchemaModel, check, checkFormat, formatFaultLines } from '@fnet/schema';
 
 /**
- * Whether one value (a text, a number, a yes or no) is what its schema allows.
+ * Single-value validator backed by `@fnet/schema`.
  *
- * It is asked in two places, a property and an item of an array, so it is written once here.
+ * Builds the model directly from the value keywords of one question (never calls `inspectSchema`,
+ * so uncovered keywords elsewhere in the schema never block an interactive prompt).
+ *
+ * Compatibility kept vs 0.1.26:
+ * - `format: "url"` is checked as `"uri"` (so `https://a.b` and `http://localhost` remain valid).
+ * - `format: "time"` accepts `checkFormat("time", v)` or `HH:MM` / `HH:MM:SS` with real numbers.
+ * - `format: "date-time"` accepts `checkFormat("date-time", v)`, real `YYYY-MM-DD`, or
+ *   `YYYY-MM-DD[T ]HH:MM(:SS(.frac)?)?(tz)?` with real date/time numbers.
+ * - Invalid regex patterns or unbuildable single-value schemas warn once and let the value through.
+ *
+ * Lines come from `formatFaultLines(..., { mode: 'pipeline' })` (first fault only, never echoes
+ * the user's typed value).
  */
 
-// The keywords that are read for one value. A `not` that holds none of them says something
-// this node cannot check, and is left alone.
 const VALUE_KEYWORDS = [
-  'type', 'enum', 'const', 'format', 'minLength', 'maxLength', 'pattern',
-  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'not'
+  'type', 'nullable', 'enum', 'const', 'format', 'minLength', 'maxLength', 'pattern',
+  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'not',
 ];
 
-// The formats that validateFormat knows; any other format is let through there.
-const KNOWN_FORMATS = ['email', 'uri', 'url', 'date', 'date-time', 'time', 'ipv4', 'ipv6'];
+const SHORT_TIME_RE = /^(\d\d):(\d\d)(?::(\d\d))?$/;
+const DT_SPLIT_RE = /[tT ]/;
 
-const canBeChecked = (schema) => schema !== null && typeof schema === 'object' && !Array.isArray(schema)
-  && VALUE_KEYWORDS.some(keyword => schema[keyword] !== undefined)
-  && (schema.format === undefined || KNOWN_FORMATS.includes(schema.format));
+const warned = new Set();
 
-const notMessage = (not) => {
-  if (Array.isArray(not.enum)) return `Value must not be one of: ${not.enum.join(', ')}.`;
-  if (not.const !== undefined) return `Value must not be: ${not.const}.`;
-  return `Value must not match: ${JSON.stringify(not)}.`;
-};
+export function warnOnce(key, message) {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(message);
+}
+
+const escapePointer = (seg) => String(seg).replace(/~/g, '~0').replace(/\//g, '~1');
+
+function isShortTime(str) {
+  const m = SHORT_TIME_RE.exec(str);
+  if (!m) return false;
+  const hr = +m[1];
+  const min = +m[2];
+  const sec = m[3] !== undefined ? +m[3] : 0;
+  return hr <= 23 && min <= 59 && sec <= 59;
+}
+
+function isRelaxedDateTime(str) {
+  if (checkFormat('date', str)) return true;
+  const parts = str.split(DT_SPLIT_RE);
+  if (parts.length !== 2) return false;
+  return checkFormat('date', parts[0]) && (checkFormat('time', parts[1]) || isShortTime(parts[1]));
+}
+
+function checkRelaxedFormat(format, input) {
+  if (format === 'url') return checkFormat('uri', input);
+  if (format === 'time') return checkFormat('time', input) || isShortTime(input);
+  if (format === 'date-time') return checkFormat('date-time', input) || isRelaxedDateTime(input);
+  return true;
+}
+
+function isRelaxedFormat(format) {
+  return format === 'url' || format === 'time' || format === 'date-time';
+}
+
+function pickValueSchema(node) {
+  const out = {};
+  for (const key of VALUE_KEYWORDS) {
+    if (node[key] !== undefined) {
+      if (key === 'format' && isRelaxedFormat(node[key])) continue;
+      out[key] = node[key];
+    }
+  }
+  return out;
+}
+
+function formatFirstFault(fault, path) {
+  const adjusted = {
+    ...fault,
+    instancePath: path ? `/${escapePointer(path)}` : '',
+  };
+  const lines = formatFaultLines([adjusted], { mode: 'pipeline' });
+  return lines[0] || `${path || 'input'}: invalid value`;
+}
+
+function firstFaultFor(node, input) {
+  if (input === null || input === undefined) return null;
+  if (!node || typeof node !== 'object') return null;
+
+  const valueSchema = pickValueSchema(node);
+  if (Object.keys(valueSchema).length > 0) {
+    try {
+      const model = buildSchemaModel(valueSchema, { useDefaults: false });
+      const faults = check(model, input);
+      if (faults.length > 0) return faults[0];
+    } catch (err) {
+      const key = err?.message || String(err);
+      if (node.pattern !== undefined) {
+        warnOnce(`pattern:${node.pattern}`, `Invalid regex pattern: ${node.pattern}`);
+      } else {
+        warnOnce(`schema:${key}`, `Warning: could not validate schema (${key})`);
+      }
+      return null;
+    }
+  }
+
+  if (typeof input === 'string' && isRelaxedFormat(node.format) && !checkRelaxedFormat(node.format, input)) {
+    const reportedFormat = node.format === 'url' ? 'uri' : node.format;
+    return {
+      instancePath: '',
+      schemaPath: '#/format',
+      keyword: 'format',
+      params: { format: reportedFormat },
+      message: `must match format "${reportedFormat}"`,
+    };
+  }
+
+  return null;
+}
 
 /**
  * What a value breaks in a schema.
  *
  * @param {Object} node - The schema of the value.
  * @param {any} input - The value.
+ * @param {string} [path=''] - Where the value is, for the message.
  * @returns {null|{message: string, constraint: string}} null when nothing is broken.
  */
-export function violationOf(node, input) {
-  const typeValidation = validateType(input, node.type);
-  if (typeValidation !== true) {
-    return { message: typeValidation, constraint: `type: ${Array.isArray(node.type) ? node.type.join(', ') : node.type}` };
-  }
-
-  // Format validation for strings
-  if (node.format && typeof input === 'string') {
-    const formatValidation = validateFormat(input, node.format);
-    if (formatValidation !== true) {
-      return { message: formatValidation, constraint: `format: ${node.format}` };
-    }
-  }
-
-  // String-specific validations
-  if (node.type === 'string' && typeof input === 'string') {
-    const constraints = { minLength: node.minLength, maxLength: node.maxLength, pattern: node.pattern };
-    const stringValidation = validateString(input, constraints);
-    if (stringValidation !== true) {
-      return { message: stringValidation, constraint: `string constraints: ${JSON.stringify(constraints)}` };
-    }
-  }
-
-  // Number-specific validations
-  if ((node.type === 'number' || node.type === 'integer') && typeof input === 'number') {
-    const constraints = {
-      minimum: node.minimum,
-      maximum: node.maximum,
-      exclusiveMinimum: node.exclusiveMinimum,
-      exclusiveMaximum: node.exclusiveMaximum,
-      multipleOf: node.multipleOf
-    };
-    const numberValidation = validateNumber(input, constraints);
-    if (numberValidation !== true) {
-      return { message: numberValidation, constraint: `numeric constraints: ${JSON.stringify(constraints)}` };
-    }
-  }
-
-  // Enum validation
-  if (node.enum) {
-    const enumValidation = validateEnum(input, node.enum);
-    if (enumValidation !== true) {
-      return { message: enumValidation, constraint: `enum: [${node.enum.map(v => JSON.stringify(v)).join(', ')}]` };
-    }
-  }
-
-  // Const validation
-  if (node.const !== undefined) {
-    const constValidation = validateConst(input, node.const);
-    if (constValidation !== true) {
-      return { message: constValidation, constraint: `const: ${JSON.stringify(node.const)}` };
-    }
-  }
-
-  // not: the value must break the schema written there. That schema is about the same value,
-  // so it is read with the type of this one (`not: { pattern: ... }` is about a text).
-  if (canBeChecked(node.not) && violationOf({ type: node.type, ...node.not }, input) === null) {
-    return { message: notMessage(node.not), constraint: `not: ${JSON.stringify(node.not)}` };
-  }
-
-  return null;
+export function violationOf(node, input, path = '') {
+  const fault = firstFaultFor(node, input);
+  if (!fault) return null;
+  return {
+    message: formatFirstFault(fault, path),
+    constraint: fault.keyword,
+  };
 }
 
 /**
@@ -113,9 +143,7 @@ export function violationOf(node, input) {
  * @returns {true|string}
  */
 export default function checkValue(node, input, path) {
-  const violation = violationOf(node, input);
+  const violation = violationOf(node, input, path);
   if (violation === null) return true;
-
-  // The message already says what is asked for; the constraint is not written out again.
-  return handleValidationError(violation.message, { path, value: input });
+  return violation.message;
 }

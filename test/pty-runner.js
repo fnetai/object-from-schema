@@ -23,6 +23,7 @@ def strip_ansi(text):
 
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
 
 proc = subprocess.Popen(
     cmd,
@@ -51,6 +52,8 @@ def read_available(wait_sec):
     try:
         chunk = os.read(master, 65536)
     except OSError as e:
+        if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+            return False
         if e.errno in (errno.EIO, errno.EBADF):
             return None
         raise
@@ -177,6 +180,7 @@ export function runScriptedCase({ schema, ref, format = 'json', steps, modulePat
       input: JSON.stringify(cfg),
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
+      timeout: (timeoutSec + 10) * 1000,
     });
     if (r.status !== 0) {
       throw new Error(`PTY driver exited ${r.status}: ${r.stderr}`);

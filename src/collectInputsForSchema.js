@@ -4,75 +4,11 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import processSchemaProperty from "./processSchemaProperty";
 import processArrayItems from "./processArrayItems";
-import processConditional, { conditionalProperties, allOfConditionalState } from "./processConditional";
+import processConditional, { conditionalProperties, allOfConditionalState, conditionHolds } from "./processConditional";
 import processDependencies from "./processDependencies";
 import processEntries, { hasEntries } from "./processEntries";
 import { validateObject } from './validators';
 import { valueOfChoice } from './choiceValue';
-
-/**
- * Evaluate a condition schema against data.
- * This is a simplified implementation that checks if the data matches the properties in the condition.
- *
- * @param {Object} condition - The condition schema to evaluate.
- * @param {Object} data - The data to evaluate against.
- * @returns {boolean} Whether the condition is met.
- */
-function evaluateCondition(condition, data) {
-  // If condition has properties, check if data matches those properties
-  if (condition.properties) {
-    for (const [key, value] of Object.entries(condition.properties)) {
-      // Check for const value
-      if (value.const !== undefined) {
-        if (data[key] !== value.const) {
-          return false;
-        }
-      }
-
-      // Check for enum values
-      if (value.enum) {
-        if (!value.enum.includes(data[key])) {
-          return false;
-        }
-      }
-
-      // Check for type
-      if (value.type) {
-        const type = Array.isArray(value.type) ? value.type : [value.type];
-
-        // Check if the data type matches any of the allowed types
-        const typeMatches = type.some(t => {
-          switch (t) {
-            case 'string': return typeof data[key] === 'string';
-            case 'number': return typeof data[key] === 'number' && !isNaN(data[key]);
-            case 'integer': return typeof data[key] === 'number' && !isNaN(data[key]) && Number.isInteger(data[key]);
-            case 'boolean': return typeof data[key] === 'boolean';
-            case 'array': return Array.isArray(data[key]);
-            case 'object': return typeof data[key] === 'object' && data[key] !== null && !Array.isArray(data[key]);
-            case 'null': return data[key] === null;
-            default: return false;
-          }
-        });
-
-        if (!typeMatches) {
-          return false;
-        }
-      }
-    }
-  }
-
-  // If condition has required fields, check if they exist in the data
-  if (condition.required) {
-    for (const field of condition.required) {
-      if (data[field] === undefined) {
-        return false;
-      }
-    }
-  }
-
-  // If we've made it this far, the condition is met
-  return true;
-}
 
 /**
  * Recursively collects user inputs based on the provided schema.
@@ -101,7 +37,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
     if (node.allOf) {
       for (const subSchema of node.allOf) {
         if (subSchema.if && subSchema.then && subSchema.then.required) {
-          const conditionMet = evaluateCondition(subSchema.if, obj);
+          const conditionMet = conditionHolds(subSchema.if, obj);
           if (conditionMet) {
             conditionalRequiredFields = [...conditionalRequiredFields, ...subSchema.then.required];
           }
@@ -198,7 +134,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
     for (const subSchema of node.allOf) {
       // Special handling for if/then/else conditions
       if (subSchema.if && (subSchema.then || subSchema.else)) {
-        const conditionMet = evaluateCondition(subSchema.if, obj);
+        const conditionMet = conditionHolds(subSchema.if, obj);
 
         if (conditionMet && subSchema.then) {
           // If condition is met, process the 'then' schema
