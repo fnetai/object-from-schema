@@ -4,75 +4,11 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import processSchemaProperty from "./processSchemaProperty";
 import processArrayItems from "./processArrayItems";
-import processConditional, { conditionalProperties } from "./processConditional";
+import processConditional, { conditionalProperties, allOfConditionalState, conditionHolds, namesOf } from "./processConditional";
 import processDependencies from "./processDependencies";
 import processEntries, { hasEntries } from "./processEntries";
 import { validateObject } from './validators';
 import { valueOfChoice } from './choiceValue';
-
-/**
- * Evaluate a condition schema against data.
- * This is a simplified implementation that checks if the data matches the properties in the condition.
- *
- * @param {Object} condition - The condition schema to evaluate.
- * @param {Object} data - The data to evaluate against.
- * @returns {boolean} Whether the condition is met.
- */
-function evaluateCondition(condition, data) {
-  // If condition has properties, check if data matches those properties
-  if (condition.properties) {
-    for (const [key, value] of Object.entries(condition.properties)) {
-      // Check for const value
-      if (value.const !== undefined) {
-        if (data[key] !== value.const) {
-          return false;
-        }
-      }
-
-      // Check for enum values
-      if (value.enum) {
-        if (!value.enum.includes(data[key])) {
-          return false;
-        }
-      }
-
-      // Check for type
-      if (value.type) {
-        const type = Array.isArray(value.type) ? value.type : [value.type];
-
-        // Check if the data type matches any of the allowed types
-        const typeMatches = type.some(t => {
-          switch (t) {
-            case 'string': return typeof data[key] === 'string';
-            case 'number': return typeof data[key] === 'number' && !isNaN(data[key]);
-            case 'integer': return typeof data[key] === 'number' && !isNaN(data[key]) && Number.isInteger(data[key]);
-            case 'boolean': return typeof data[key] === 'boolean';
-            case 'array': return Array.isArray(data[key]);
-            case 'object': return typeof data[key] === 'object' && data[key] !== null && !Array.isArray(data[key]);
-            case 'null': return data[key] === null;
-            default: return false;
-          }
-        });
-
-        if (!typeMatches) {
-          return false;
-        }
-      }
-    }
-  }
-
-  // If condition has required fields, check if they exist in the data
-  if (condition.required) {
-    for (const field of condition.required) {
-      if (data[field] === undefined) {
-        return false;
-      }
-    }
-  }
-
-  // If we've made it this far, the condition is met
-  return true;
-}
 
 /**
  * Recursively collects user inputs based on the provided schema.
@@ -100,8 +36,8 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
     // If we have allOf with if/then conditions, evaluate them first to determine required fields
     if (node.allOf) {
       for (const subSchema of node.allOf) {
-        if (subSchema.if && subSchema.then && subSchema.then.required) {
-          const conditionMet = evaluateCondition(subSchema.if, obj);
+        if (subSchema.if !== undefined && subSchema.then && subSchema.then.required) {
+          const conditionMet = conditionHolds(subSchema.if, obj, { rootSchema });
           if (conditionMet) {
             conditionalRequiredFields = [...conditionalRequiredFields, ...subSchema.then.required];
           }
@@ -120,9 +56,11 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
       }
     }
 
+    const { deferred: allOfDeferred } = allOfConditionalState(node, conditionalRequiredFields);
+
     for (const [key, value] of Object.entries(node.properties)) {
-      // Skip properties that are not required by any condition if we have conditional schemas
-      if (node.allOf && node.allOf.some(s => s.if) && !conditionalRequiredFields.includes(key) && key !== 'userType') {
+      // Group 2: named only by allOf then/else (not read by any if, not required by the schema)
+      if (allOfDeferred.has(key)) {
         continue;
       }
 
@@ -195,18 +133,20 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
   if (node.allOf) {
     for (const subSchema of node.allOf) {
       // Special handling for if/then/else conditions
-      if (subSchema.if && (subSchema.then || subSchema.else)) {
-        const conditionMet = evaluateCondition(subSchema.if, obj);
+      if (subSchema.if !== undefined && (subSchema.then || subSchema.else)) {
+        const conditionMet = conditionHolds(subSchema.if, obj, { rootSchema });
 
         if (conditionMet && subSchema.then) {
           // If condition is met, process the 'then' schema
           const thenSchema = { ...subSchema.then };
+          const ownIf = new Set(namesOf(subSchema.if));
+          const answered = (k) => obj[k] !== undefined && obj[k] !== null && obj[k] !== '';
 
           // If the 'then' schema only has 'required' but no properties, add the properties from the parent schema
           if (thenSchema.required && !thenSchema.properties && node.properties) {
             thenSchema.properties = {};
             for (const requiredProp of thenSchema.required) {
-              if (node.properties[requiredProp]) {
+              if (node.properties[requiredProp] && !(ownIf.has(requiredProp) && answered(requiredProp))) {
                 thenSchema.properties[requiredProp] = node.properties[requiredProp];
               }
             }
@@ -217,12 +157,14 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
         } else if (!conditionMet && subSchema.else) {
           // If condition is not met, process the 'else' schema
           const elseSchema = { ...subSchema.else };
+          const ownIf = new Set(namesOf(subSchema.if));
+          const answered = (k) => obj[k] !== undefined && obj[k] !== null && obj[k] !== '';
 
           // If the 'else' schema only has 'required' but no properties, add the properties from the parent schema
           if (elseSchema.required && !elseSchema.properties && node.properties) {
             elseSchema.properties = {};
             for (const requiredProp of elseSchema.required) {
-              if (node.properties[requiredProp]) {
+              if (node.properties[requiredProp] && !(ownIf.has(requiredProp) && answered(requiredProp))) {
                 elseSchema.properties[requiredProp] = node.properties[requiredProp];
               }
             }
@@ -240,7 +182,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
   }
 
   // Process conditional schemas (if/then/else)
-  if (node.if) {
+  if (node.if !== undefined) {
     obj = await processConditional(node, path, obj, { rootSchema, deferred, requiredFields });
   }
 

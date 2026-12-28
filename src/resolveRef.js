@@ -1,7 +1,28 @@
 import path from 'path';
+import { resolveLocalRef } from '@fnet/schema';
 import fnetYaml from '@fnet/yaml';
 import { handleRefError, handleCircularError } from './errorHandler';
 import schemaCache from './schemaCache';
+
+/**
+ * Find a schema carrying `$anchor: name` anywhere inside `root` (fallback for non-standard
+ * locations such as `components:` that `@fnet/schema`'s `collectAnchors` does not traverse).
+ *
+ * @param {any} schema - Where to look.
+ * @param {string} name - The anchor name, without leading `#`.
+ * @param {Set} [seen] - Cycle guard.
+ * @returns {Object|undefined} The matching schema, or undefined.
+ */
+export function findAnchor(schema, name, seen = new Set()) {
+  if (schema === null || typeof schema !== 'object' || seen.has(schema)) return undefined;
+  seen.add(schema);
+  if (!Array.isArray(schema) && schema.$anchor === name) return schema;
+  for (const value of Object.values(schema)) {
+    const found = findAnchor(value, name, seen);
+    if (found) return found;
+  }
+  return undefined;
+}
 
 /**
  * Resolves a JSON Schema $ref.
@@ -25,45 +46,40 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
   // Add this ref to the chain
   const newRefChain = [...refChain, ref];
 
-  // Check if we've already resolved this reference in the cache
-  const cachedRef = schemaCache.getRef(ref);
+  // Check if we've already resolved this reference in the cache.
+  // Local refs are scoped to rootSchema; file refs are keyed by absolute resolved path.
+  const isLocal = ref.startsWith('#');
+  const isRemote = ref.startsWith('http://') || ref.startsWith('https://');
+  const filePath = (!isLocal && !isRemote) ? path.resolve(cwd, ref) : null;
+  const cacheKey = isLocal ? ref : (isRemote ? ref : filePath);
+  const cachedRef = schemaCache.getRef(cacheKey, isLocal ? rootSchema : undefined);
   if (cachedRef) {
     return cachedRef;
   }
 
-  // Local reference (e.g., "#/$defs/person")
-  if (ref.startsWith('#')) {
+  // Local reference (e.g., "#/$defs/person" or "#address")
+  if (isLocal) {
     try {
-      // A name and not a path ("#address"): the schema that has it as its $anchor
+      const resolved = resolveLocalRef(rootSchema, ref);
+      if (resolved.ok) {
+        schemaCache.setRef(ref, resolved.target, rootSchema);
+        return resolved.target;
+      }
       if (ref.length > 1 && !ref.startsWith('#/')) {
-        const anchored = findAnchor(rootSchema, ref.substring(1));
-        if (!anchored) {
-          throw new Error(`Reference ${ref} not found in schema.`);
+        const anchored = findAnchor(rootSchema, ref.slice(1));
+        if (anchored) {
+          schemaCache.setRef(ref, anchored, rootSchema);
+          return anchored;
         }
-
-        schemaCache.setRef(ref, anchored);
-        return anchored;
       }
-
-      const parts = ref.substring(1).split('/').filter(Boolean);
-      let schema = rootSchema;
-
-      for (const part of parts) {
-        if (!schema[part]) {
-          throw new Error(`Reference ${ref} not found in schema.`);
-        }
-        schema = schema[part];
-      }
-
-      schemaCache.setRef(ref, schema);
-      return schema;
+      throw new Error(resolved.reason);
     } catch (error) {
       throw new Error(handleRefError(error, ref));
     }
   }
 
   // Remote reference (e.g., "http://example.com/schema.json")
-  if (ref.startsWith('http://') || ref.startsWith('https://')) {
+  if (isRemote) {
     try {
       const response = await fetch(ref);
       if (!response.ok) {
@@ -91,7 +107,7 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
         schema = await resolveRef(schema.$ref, schema, { cwd, refChain: newRefChain });
       }
 
-      schemaCache.setRef(ref, schema);
+      schemaCache.setRef(cacheKey, schema);
       return schema;
     } catch (error) {
       throw new Error(handleRefError(error, ref));
@@ -100,7 +116,6 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
 
   // File reference (e.g., "./schema.json" or "../schemas/person.yaml")
   try {
-    const filePath = path.resolve(cwd, ref);
     const { parsed } = await fnetYaml({ file: filePath });
 
     // Process any $refs in the loaded schema
@@ -109,35 +124,13 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
         cwd: path.dirname(filePath),
         refChain: newRefChain
       });
-      schemaCache.setRef(ref, resolvedSchema);
+      schemaCache.setRef(cacheKey, resolvedSchema);
       return resolvedSchema;
     }
 
-    schemaCache.setRef(ref, parsed);
+    schemaCache.setRef(cacheKey, parsed);
     return parsed;
   } catch (error) {
     throw new Error(handleRefError(error, ref));
   }
-}
-
-/**
- * The schema inside a schema that carries a name as its `$anchor`.
- *
- * @param {any} schema - Where to look.
- * @param {string} name - The anchor, without the `#`.
- * @param {Set} [seen] - What was looked at, so that a schema that holds itself ends.
- * @returns {Object|undefined} The schema, or undefined when no schema has that anchor.
- */
-function findAnchor(schema, name, seen = new Set()) {
-  if (schema === null || typeof schema !== 'object' || seen.has(schema)) return undefined;
-  seen.add(schema);
-
-  if (!Array.isArray(schema) && schema.$anchor === name) return schema;
-
-  for (const value of Object.values(schema)) {
-    const found = findAnchor(value, name, seen);
-    if (found) return found;
-  }
-
-  return undefined;
 }

@@ -65,7 +65,7 @@ export default async function processEntries(node, path, obj, { rootSchema } = {
     if (Object.hasOwn(obj, name) || Object.hasOwn(node.properties || {}, name)) return `${where} already has ${name}.`;
 
     if (isSchema(node.propertyNames)) {
-      const violation = violationOf({ type: 'string', ...node.propertyNames }, name);
+      const violation = violationOf({ type: 'string', ...node.propertyNames }, name, '', { rootSchema });
       if (violation !== null) return violation.message;
     }
 

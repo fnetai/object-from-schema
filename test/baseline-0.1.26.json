@@ -1,0 +1,233 @@
+{
+  "test-1": {
+    "result": {
+      "name": "Ada Lovelace",
+      "age": 36,
+      "email": "ada@example.com",
+      "isStudent": false
+    }
+  },
+  "test-1-with-ref-user": {
+    "result": {
+      "name": "John Doe",
+      "age": 30,
+      "email": "john.doe@example.com",
+      "isStudent": false
+    }
+  },
+  "test-2-oneof": {
+    "result": {
+      "contact": {
+        "email": "ada@example.com"
+      }
+    }
+  },
+  "test-3-anyof": {
+    "result": {
+      "identification": {
+        "passport": "P12345"
+      }
+    }
+  },
+  "test-4-allof": {
+    "result": {
+      "name": "Ada",
+      "age": 30
+    }
+  },
+  "test-5-ref-person": {
+    "result": {
+      "person": {
+        "name": "John Doe",
+        "age": 30
+      }
+    }
+  },
+  "test-6-ref-car": {
+    "result": {
+      "car": {
+        "make": "Toyota",
+        "model": "Corolla"
+      }
+    }
+  },
+  "test-7-recursive-commands": {
+    "result": {
+      "commands": [
+        "echo hi"
+      ],
+      "onError": "stop"
+    }
+  },
+  "test-array-handling": {
+    "result": {
+      "tags": [
+        "alpha",
+        "beta"
+      ],
+      "scores": [
+        5
+      ],
+      "preferences": [
+        {
+          "name": "theme",
+          "value": true
+        }
+      ]
+    }
+  },
+  "test-complex-nested-with-ref": {
+    "result": {
+      "name": "Sample Project",
+      "version": "1.0.0",
+      "config": {
+        "environment": "development",
+        "database": {
+          "type": "postgres",
+          "host": "localhost",
+          "port": 5432,
+          "credentials": {
+            "username": "admin",
+            "password": "secret123"
+          }
+        },
+        "features": [
+          {
+            "name": "auth",
+            "enabled": true,
+            "settings": {}
+          }
+        ]
+      },
+      "maintainers": [
+        {
+          "name": "Ada",
+          "email": "ada@example.com",
+          "role": "owner"
+        }
+      ]
+    }
+  },
+  "test-conditional": {
+    "result": {
+      "userType": "company",
+      "companyName": "Acme",
+      "taxId": "T-123"
+    }
+  },
+  "test-dependencies": {
+    "result": {
+      "creditCard": true,
+      "cardNumber": "4111",
+      "cardExpiry": "12/30",
+      "cardCVV": "123",
+      "billingAddress": {
+        "street": "1 Main",
+        "city": "NYC",
+        "zipCode": "10001"
+      }
+    }
+  },
+  "test-keywords": {
+    "result": {
+      "name": "web",
+      "country": "NL",
+      "zip": null,
+      "postcode": "1011AB",
+      "ports": [
+        8080
+      ],
+      "flags": [
+        "debug"
+      ],
+      "env": {
+        "NODE_ENV": "prod"
+      },
+      "labels": {
+        "x-team": "core"
+      },
+      "payment": {
+        "iban": "DE89"
+      }
+    }
+  },
+  "test-multiselect": {
+    "result": {
+      "skills": [
+        "javascript"
+      ]
+    }
+  },
+  "test-numeric-constraints": {
+    "result": {
+      "age": 25,
+      "score": 1.5,
+      "quantity": 1,
+      "percentage": 0.5
+    }
+  },
+  "test-prompt-types-simple": {
+    "result": {
+      "basicInput": "Default text",
+      "password": "secret",
+      "confirmation": true,
+      "listInput": [
+        "apple"
+      ],
+      "singleSelect": "option1",
+      "multipleSelect": [
+        "red"
+      ],
+      "multilineText": "hello",
+      "toggleSwitch": true,
+      "customStylePrompt": "Ada"
+    }
+  },
+  "test-prompt-types": {
+    "expectError": "this.styles[state.status]"
+  },
+  "test-root-array": {
+    "result": [
+      {
+        "name": "first"
+      }
+    ]
+  },
+  "test-string-constraints": {
+    "result": {
+      "email": "ada@example.com",
+      "password": "Abcd1234",
+      "website": "https://example.com",
+      "birthdate": "2024-01-31"
+    }
+  },
+  "test-values": {
+    "result": {
+      "level": 2,
+      "mode": "fast",
+      "ratio": null,
+      "port": 8080,
+      "website": null,
+      "point": [
+        1,
+        2
+      ],
+      "payment": "VOUCHER",
+      "skills": [
+        "javascript"
+      ]
+    }
+  },
+  "test-x-prompt": {
+    "result": {
+      "name": "Ada",
+      "favoriteColor": "red",
+      "age": 30,
+      "bio": "Hi",
+      "skills": [
+        "javascript"
+      ],
+      "newsletter": true
+    }
+  }
+}

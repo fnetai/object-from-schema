@@ -383,9 +383,10 @@ payment:
 
 ## Conditions and dependencies
 
-**`if` / `then` inside `allOf`.** The properties named by `if` are asked first. Then the
-condition is tried against the answers, and the properties that the matching `then` requires
-are asked, as required. Properties that no matching branch requires are not asked.
+**`if` / `then` inside `allOf`.** Properties are sorted into three groups:
+1. Properties read by an `if` and named by no other element's `then` or `else` are asked in the first walk, in the order of `properties`, whether required or not.
+2. Properties named by a `then` or `else` (and not required by the schema) are asked only when that branch holds, also when a later `if` reads them. So conditions can be chained: `kind` decides whether `provider` is asked, and `provider` whether `region` is. A property in `then` or `else` that is also required by the schema is asked in the first walk.
+3. Properties named by none of `if`, `then`, or `else` are ordinary properties and are asked in the first walk.
 
 ```yaml
 type: object
@@ -404,8 +405,10 @@ allOf:
 ```
 
 Choosing `company` asks for the company name and the tax ID and returns
-`{ userType: 'company', companyName: 'Acme', taxId: 'T1' }`. The source tests `const`, `enum`,
-`type` and `required` in a condition; `const` is the one that was run.
+`{ userType: 'company', companyName: 'Acme', taxId: 'T1' }`. Conditions are evaluated with
+`@fnet/schema` (`conditionHolds`), so keywords such as `minimum`, `pattern`, `not`, and nested
+objects are checked (a property named by `if` that is absent, `undefined`, or `null` unless the
+condition admits `null` makes the condition not hold).
 
 **`if` / `then` / `else` at the root of an object.** A property that `then` or `else` names
 (in `required` or in `properties`) is asked after the others, when it is known which of the two
@@ -438,8 +441,10 @@ With `US` it is `zip` that is required and asked first. To ask a property only i
 write it in `properties` of `then` or `else` and not in those of the schema: a branch's own
 properties are asked only when that branch holds.
 
-The two forms differ in one thing. Inside `allOf`, a property that no matching branch requires
-is not asked at all; at the root it is asked, as optional.
+The two forms differ in one thing. Inside `allOf`, a group-2 property (named only by a branch and
+not required by the schema) is not asked when no matching branch names it; at the root it is
+asked, as optional. Ordinary properties named by none of `if`, `then`, or `else` are asked in
+the first walk in both forms.
 
 **`dependentRequired`.** The properties that depend on another are asked only when that one has
 a value that counts as yes:
@@ -634,12 +639,44 @@ These keywords were not read in 0.1.25 and before, and are read from 0.1.26 on
 | `not` | ignored | checked for one value |
 | `$anchor` | `Reference #name not found in schema` | `$ref: "#name"` finds the schema |
 
+## Changed in 0.1.27
+
+- Validation, condition evaluation (`conditionHolds`), and local `$ref` / `$anchor` resolution
+  now use `@fnet/schema` (`buildSchemaModel`, `check`, `checkFormat`, `resolveLocalRef`,
+  `formatFaultLines`) without refusing schemas via `inspectSchema`.
+- Error messages use `formatFaultLines(..., { mode: 'pipeline' })` (first fault per question)
+  and no longer append `(received: ...)`, so typed values on password prompts are never echoed.
+  `"This field is required."` is unchanged.
+- `allOf` with `if` partitions properties into three groups (read by `if` and not owned by another
+  element's `then`/`else`, deferred branch-only optional including chained conditions, and
+  ordinary properties), removing the hardcoded `userType` exception.
+- Local `$ref` caching is now scoped per root schema, and relative file `$ref` caching uses the
+  resolved absolute path (avoiding cross-schema and cross-`cwd` collisions in the same process).
+- **Kept compatible with 0.1.26:** `format: "url"` (checked as `uri`, including inside `not` and
+  `if`), `format: "time"` short forms (`14:30`, `14:30:00`), `format: "date-time"` short forms
+  (`2026-01-01`, `2026-12-28 10:00`), invalid `pattern` regexes and uncompilable `$ref`/`not`
+  (drop only that keyword, warn once, keep checking the rest), uncheckable `not` subschemas
+  (e.g. unknown `format`, `title`, `contentEncoding`), `$anchor` fallback outside standard paths
+  (e.g. `components:`), and `not` naming forbidden `enum` / `const` values (`must not be one of: ...`
+  / `must not be ...`).
+- **Newly refused:** invalid calendar/clock values such as `25:99` (`time`), `2026-02-31` and
+  `Dec 28, 2026` (`date-time`), `999.1.1.1` (`ipv4`), `a..b@c.de` (`email`), and invalid `uuid` /
+  `hostname`.
+- **Newly accepted:** `14:30:00Z` (`time`), `::1` (`ipv6`), and `0.3` for `multipleOf: 0.1`.
+- **Conditions now enforced:** `minimum`, `pattern`, `not`, `$ref`, boolean `if: true`/`false`,
+  and nested object checks inside `if` (unanswered/`null` values still fail unless admitted by
+  the condition, and are stripped before evaluating `not: { required: [...] }`).
+- **Known pre-existing fault:** `data/test-prompt-types.yaml` passes string `styles` values
+  (`"cyan"`) directly to Enquirer and throws a `TypeError`.
+
+## Local verification (`bun test`)
+
+Run `fnode build && bun test test` locally to verify all scripted PTY transcripts against the
+`0.1.26` baseline, the three-group `allOf`/`if` cases, and `@fnet/schema` compatibility rules.
+
 ## What this document was checked with
 
-`@fnet/object-from-schema` 0.1.26 (first as the `main` branch with the changes of
-`fnetai/object-from-schema#2` and `#3`, built with the Flownet CLI 1.28.0), and 0.1.25 itself, with
-`@fnet/prompt` 0.2.16, on Node.js 24.12 and macOS. The schemas in `data/` and a set of small
-schemas for single keywords were run in a pseudo terminal; the call from a flow was built with
-`fnet build` and run on Bun 1.4.5. Where the source and a run disagreed, the run is what is
-written. The build that was published as 0.1.26 was run once more on the schemas in `data/`,
-with `@fnet/prompt` 0.2.17 and the same keys: the same transcripts.
+`@fnet/object-from-schema` 0.1.27 (built with the Bun runtime and `@fnet/schema` 0.1.2), and
+0.1.26 from npm (used to capture the `test/baseline-0.1.26.json` yardstick). All 20 `data/test-*.yaml`
+schemas (plus paired `ref-user.yaml` and `ref-project.yaml` runs) were exercised in a pseudo
+terminal via `bun test test`.

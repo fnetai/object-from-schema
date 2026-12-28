@@ -1,9 +1,40 @@
+import { check } from '@fnet/schema';
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from "./processSchemaProperty";
+import { buildSafeModel, checkPlainPatterns, warnOnce } from './checkValue';
 
-const namesOf = (branch) => branch !== null && typeof branch === 'object'
+export const namesOf = (branch) => branch !== null && typeof branch === 'object'
   ? [...(branch.required || []), ...Object.keys(branch.properties || {})]
   : [];
+
+/**
+ * Partition an object's properties when `allOf` contains `if` / `then` / `else` subschemas.
+ *
+ * - Group 1 (read by an `if`): asked in the first walk, required or not.
+ * - Group 2 (named only by `then` / `else` and not required by the schema): deferred until a
+ *   matching branch names them.
+ * - Group 3 (named by none of them): ordinary properties asked in the first walk.
+ *
+ * @param {Object} schema - The object schema.
+ * @param {Array<string>} [requiredFields] - Required property names for the object.
+ * @returns {{ ifRead: Set<string>, deferred: Set<string> }}
+ */
+export function allOfConditionalState(schema, requiredFields = []) {
+  const ifRead = new Set();
+  const deferred = new Set();
+  const required = new Set(requiredFields);
+  const conds = Array.isArray(schema?.allOf)
+    ? schema.allOf.filter((s) => s && typeof s === 'object' && s.if !== undefined)
+    : [];
+  for (const sub of conds) {
+    const ownIf = new Set(namesOf(sub.if));
+    for (const name of ownIf) ifRead.add(name);
+    for (const name of [...namesOf(sub.then), ...namesOf(sub.else)]) {
+      if (!ownIf.has(name) && !required.has(name)) deferred.add(name);
+    }
+  }
+  return { ifRead, deferred };
+}
 
 /**
  * The properties of the schema that `then` or `else` decide about: the ones they name, by
@@ -16,7 +47,7 @@ const namesOf = (branch) => branch !== null && typeof branch === 'object'
  * @returns {Array<string>} The names, in the order of the schema's properties.
  */
 export function conditionalProperties(schema) {
-  if (!schema.if || (!schema.then && !schema.else) || !schema.properties) return [];
+  if (schema.if === undefined || (!schema.then && !schema.else) || !schema.properties) return [];
 
   const read = namesOf(schema.if);
   const named = new Set([...namesOf(schema.then), ...namesOf(schema.else)]);
@@ -65,12 +96,12 @@ function branchWithBase(schema, branch, { deferred, data }) {
  */
 export default async function processConditional(schema, path, data, { rootSchema, deferred = [], requiredFields = [] }) {
   // If there's no if/then/else, return the data as is
-  if (!schema.if || (!schema.then && !schema.else)) {
+  if (schema.if === undefined || (!schema.then && !schema.else)) {
     return data;
   }
 
   // Evaluate the condition against the data
-  const conditionMet = evaluateCondition(schema.if, data);
+  const conditionMet = conditionHolds(schema.if, data, { rootSchema });
   const branch = conditionMet ? schema.then : schema.else;
 
   let result = data;
@@ -91,66 +122,63 @@ export default async function processConditional(schema, path, data, { rootSchem
   return result;
 }
 
+function admitsNull(subSchema) {
+  if (!subSchema || typeof subSchema !== 'object') return false;
+  if (subSchema.const === null) return true;
+  if (Array.isArray(subSchema.enum) && subSchema.enum.includes(null)) return true;
+  if (subSchema.type === 'null') return true;
+  if (Array.isArray(subSchema.type) && subSchema.type.includes('null')) return true;
+  if (subSchema.nullable === true) return true;
+  return false;
+}
+
 /**
- * Evaluate a condition schema against data.
- * This is a simplified implementation that checks if the data matches the properties in the condition.
- * 
+ * Evaluate a JSON Schema `if` condition against collected `data` using `@fnet/schema`.
+ *
+ * Keeps one deliberate difference from JSON Schema 2020-12: a property named by `if` that has
+ * no answer (absent or `undefined`, or `null` unless the condition admits `null`) makes the
+ * condition NOT hold.
+ *
  * @param {Object} condition - The condition schema to evaluate.
- * @param {Object} data - The data to evaluate against.
- * @returns {boolean} Whether the condition is met.
+ * @param {Object} data - The data collected so far.
+ * @returns {boolean} Whether the condition holds.
  */
-function evaluateCondition(condition, data) {
-  // If condition has properties, check if data matches those properties
-  if (condition.properties) {
-    for (const [key, value] of Object.entries(condition.properties)) {
-      // Check for const value
-      if (value.const !== undefined) {
-        if (data[key] !== value.const) {
-          return false;
-        }
-      }
-      
-      // Check for enum values
-      if (value.enum) {
-        if (!value.enum.includes(data[key])) {
-          return false;
-        }
-      }
-      
-      // Check for type
-      if (value.type) {
-        const type = Array.isArray(value.type) ? value.type : [value.type];
-        
-        // Check if the data type matches any of the allowed types
-        const typeMatches = type.some(t => {
-          switch (t) {
-            case 'string': return typeof data[key] === 'string';
-            case 'number': return typeof data[key] === 'number' && !isNaN(data[key]);
-            case 'integer': return typeof data[key] === 'number' && !isNaN(data[key]) && Number.isInteger(data[key]);
-            case 'boolean': return typeof data[key] === 'boolean';
-            case 'array': return Array.isArray(data[key]);
-            case 'object': return typeof data[key] === 'object' && data[key] !== null && !Array.isArray(data[key]);
-            case 'null': return data[key] === null;
-            default: return false;
-          }
-        });
-        
-        if (!typeMatches) {
-          return false;
-        }
-      }
+export function conditionHolds(condition, data, { rootSchema } = {}) {
+  if (condition === true) return true;
+  if (condition === false) return false;
+  if (!condition || typeof condition !== 'object') return false;
+  const obj = data && typeof data === 'object' ? data : {};
+
+  // Strip unanswered keys (undefined, or null unless the condition admits null) so both
+  // absent-property checks and `not: { required: [...] }` treat unanswered fields as absent.
+  const cleaned = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    if (v === null && !admitsNull(condition.properties?.[k])) continue;
+    cleaned[k] = v;
+  }
+
+  if (condition.properties && typeof condition.properties === 'object') {
+    for (const [key, propSchema] of Object.entries(condition.properties)) {
+      if (!Object.hasOwn(cleaned, key)) return false;
     }
   }
-  
-  // If condition has required fields, check if they exist in the data
-  if (condition.required) {
-    for (const field of condition.required) {
-      if (data[field] === undefined) {
-        return false;
-      }
+  if (Array.isArray(condition.required)) {
+    for (const key of condition.required) {
+      if (!Object.hasOwn(cleaned, key)) return false;
     }
   }
-  
-  // If we've made it this far, the condition is met
-  return true;
+
+  const { model, empty, plainPatterns } = buildSafeModel(condition, rootSchema, { pickValueOnly: false, topLevelValue: false });
+  if (empty) return true;
+  if (model) {
+    try {
+      if (check(model, cleaned).length > 0) return false;
+    } catch (err) {
+      const msg = err?.message || String(err);
+      warnOnce(`condition:${msg}`, `Warning: could not evaluate condition schema (${msg})`);
+      return false;
+    }
+  }
+  return checkPlainPatterns(plainPatterns, cleaned) === null;
 }
