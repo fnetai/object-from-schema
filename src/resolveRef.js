@@ -5,6 +5,26 @@ import { handleRefError, handleCircularError } from './errorHandler';
 import schemaCache from './schemaCache';
 
 /**
+ * Find a schema carrying `$anchor: name` anywhere inside `root` (fallback for non-standard
+ * locations such as `components:` that `@fnet/schema`'s `collectAnchors` does not traverse).
+ *
+ * @param {any} schema - Where to look.
+ * @param {string} name - The anchor name, without leading `#`.
+ * @param {Set} [seen] - Cycle guard.
+ * @returns {Object|undefined} The matching schema, or undefined.
+ */
+export function findAnchor(schema, name, seen = new Set()) {
+  if (schema === null || typeof schema !== 'object' || seen.has(schema)) return undefined;
+  seen.add(schema);
+  if (!Array.isArray(schema) && schema.$anchor === name) return schema;
+  for (const value of Object.values(schema)) {
+    const found = findAnchor(value, name, seen);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
  * Resolves a JSON Schema $ref.
  * Supports local references, remote references, and file references.
  * Handles circular references gracefully.
@@ -41,11 +61,18 @@ export default async function resolveRef(ref, rootSchema, { cwd = process.cwd(),
   if (isLocal) {
     try {
       const resolved = resolveLocalRef(rootSchema, ref);
-      if (!resolved.ok) {
-        throw new Error(resolved.reason);
+      if (resolved.ok) {
+        schemaCache.setRef(ref, resolved.target, rootSchema);
+        return resolved.target;
       }
-      schemaCache.setRef(ref, resolved.target, rootSchema);
-      return resolved.target;
+      if (ref.length > 1 && !ref.startsWith('#/')) {
+        const anchored = findAnchor(rootSchema, ref.slice(1));
+        if (anchored) {
+          schemaCache.setRef(ref, anchored, rootSchema);
+          return anchored;
+        }
+      }
+      throw new Error(resolved.reason);
     } catch (error) {
       throw new Error(handleRefError(error, ref));
     }

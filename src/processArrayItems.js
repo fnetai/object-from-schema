@@ -137,7 +137,7 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
 
       // An item is held to its schema the way a property is (see checkValue.js)
       const toValue = (answer) => memberOfEnum(itemsSchema.enum, answer);
-      const validateItem = (input) => checkValue(itemsSchema, toValue(input), itemPath);
+      const validateItem = (input) => checkValue(itemsSchema, toValue(input), itemPath, { rootSchema });
 
       const question = {
         type: promptType,

@@ -173,7 +173,7 @@ export default async function processSchemaProperty (key, node, path, requiredFi
       return 'This field is required.';
     }
 
-    return checkValue(node, input, fullPath);
+    return checkValue(node, input, fullPath, { rootSchema });
   };
 
   // Prepare choices for enum if applicable

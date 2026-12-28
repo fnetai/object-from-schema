@@ -1,0 +1,261 @@
+import { describe, test, expect } from 'bun:test';
+import { runScriptedCase } from './pty-runner.js';
+
+describe('review regression cases (chained conditions, partial faults, $ref/bool/not)', () => {
+  test('A: chained allOf/if asks provider once on cloud and skips provider on local', () => {
+    const chained = {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['local', 'cloud'] },
+        provider: { type: 'string', enum: ['aws', 'gcp'] },
+        region: { type: 'string' },
+      },
+      required: ['kind'],
+      allOf: [
+        { if: { properties: { kind: { const: 'cloud' } } }, then: { required: ['provider'] } },
+        { if: { properties: { provider: { const: 'aws' } } }, then: { required: ['region'] } },
+      ],
+    };
+
+    const rCloud = runScriptedCase({
+      schema: chained,
+      steps: [
+        { wait: 'Enter the value for kind:', send: '\x1b[B\r' },
+        { wait: 'Enter the value for provider: (required)', send: '\r' },
+        { wait: 'Enter the value for region: (required)', send: 'eu-west-1\r' },
+      ],
+    });
+    expect(rCloud.status).toBe(0);
+    expect(rCloud.result).toEqual({ kind: 'cloud', provider: 'aws', region: 'eu-west-1' });
+    expect(rCloud.transcript.filter((l) => l.includes('Enter the value for provider:')).length).toBeGreaterThanOrEqual(1);
+    expect(rCloud.transcript.filter((l) => l.includes('✔ Enter the value for provider:')).length).toBe(1);
+
+    const rLocal = runScriptedCase({
+      schema: chained,
+      steps: [{ wait: 'Enter the value for kind:', send: '\r' }],
+    });
+    expect(rLocal.status).toBe(0);
+    expect(rLocal.result).toEqual({ kind: 'local' });
+  }, 30_000);
+
+  test('A: cross allOf/if defers fields owned by another branch', () => {
+    const cross = {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['a', 'b'] },
+        a: { type: 'string' },
+        b: { type: 'string' },
+        c: { type: 'string' },
+      },
+      required: ['mode'],
+      allOf: [
+        { if: { properties: { mode: { const: 'a' } } }, then: { required: ['a'] } },
+        { if: { properties: { a: { const: 'yes' } } }, then: { required: ['b'] } },
+        { if: { properties: { b: { const: 'go' } } }, then: { required: ['c'] } },
+      ],
+    };
+    const rStop = runScriptedCase({
+      schema: cross,
+      steps: [
+        { wait: 'Enter the value for mode:', send: '\r' },
+        { wait: 'Enter the value for a: (required)', send: 'no\r' },
+      ],
+    });
+    expect(rStop.status).toBe(0);
+    expect(rStop.result).toEqual({ mode: 'a', a: 'no' });
+  }, 30_000);
+
+  test('B: invalid pattern drops only pattern while minLength and condition const still enforce', () => {
+    const sVal = {
+      type: 'object',
+      properties: {
+        p: { type: 'string', minLength: 8, pattern: '(' },
+      },
+    };
+    const rVal = runScriptedCase({
+      schema: sVal,
+      steps: [
+        { wait: 'Enter the value for p:', send: 'abc\r' },
+        { wait: 'p: must be at least 8 characters', send: '\x7f\x7f\x7fabcdefgh\r' },
+      ],
+    });
+    expect(rVal.status).toBe(0);
+    expect(rVal.result).toEqual({ p: 'abcdefgh' });
+    expect(rVal.transcript.join('\n')).toContain('Invalid regex pattern: (');
+
+    const sCond = {
+      type: 'object',
+      properties: { a: { type: 'string' }, b: { type: 'string' } },
+      required: ['a'],
+      if: { properties: { a: { const: '1', pattern: '(' } } },
+      then: { required: ['b'] },
+    };
+    const rCond = runScriptedCase({
+      schema: sCond,
+      steps: [
+        { wait: 'Enter the value for a:', send: '1\r' },
+        { wait: 'Enter the value for b: (required)', send: 'hit\r' },
+      ],
+    });
+    expect(rCond.status).toBe(0);
+    expect(rCond.result).toEqual({ a: '1', b: 'hit' });
+
+    const sNotRef = {
+      type: 'object',
+      properties: {
+        p: { type: 'string', minLength: 8, not: { $ref: '#/$defs/missing' } },
+      },
+    };
+    const rNotRef = runScriptedCase({
+      schema: sNotRef,
+      steps: [
+        { wait: 'Enter the value for p:', send: 'abc\r' },
+        { wait: 'p: must be at least 8 characters', send: '\x7f\x7f\x7fabcdefgh\r' },
+      ],
+    });
+    expect(rNotRef.status).toBe(0);
+    expect(rNotRef.result).toEqual({ p: 'abcdefgh' });
+  }, 30_000);
+
+  test('C: $ref inside if and not resolves against root schema', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        a: { type: 'string', not: { $ref: '#/$defs/banned' } },
+        b: { type: 'string' },
+      },
+      required: ['a'],
+      if: { properties: { a: { $ref: '#/$defs/special' } } },
+      then: { required: ['b'] },
+      $defs: {
+        banned: { const: 'forbidden' },
+        special: { const: 'vip' },
+      },
+    };
+    const r = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for a:', send: 'forbidden\r' },
+        { wait: 'a: must not match the forbidden form', send: `${'\x7f'.repeat(9)}vip\r` },
+        { wait: 'Enter the value for b: (required)', send: 'perk\r' },
+      ],
+    });
+    expect(r.status).toBe(0);
+    expect(r.result).toEqual({ a: 'vip', b: 'perk' });
+  }, 30_000);
+
+  test('D: uncheckable not (unknown format, title, contentEncoding) allows answers', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        x: { type: 'string', not: { format: 'foo' } },
+        y: { type: 'string', not: { title: 'ignored' } },
+        z: { type: 'string', not: { contentEncoding: 'base64' } },
+      },
+    };
+    const r = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for x:', send: 'ok\r' },
+        { wait: 'Enter the value for y:', send: 'ok\r' },
+        { wait: 'Enter the value for z:', send: 'ok\r' },
+      ],
+    });
+    expect(r.status).toBe(0);
+    expect(r.result).toEqual({ x: 'ok', y: 'ok', z: 'ok' });
+  }, 30_000);
+
+  test('E: if: true, if: false, if: not required, format: url in not, $anchor in components, not enum/const wording, Dec 28 2026', () => {
+    // if: true
+    expect(runScriptedCase({
+      schema: { type: 'object', properties: { a: { type: 'string' } }, if: true, then: { required: ['a'] } },
+      steps: [{ wait: 'Enter the value for a: (required)', send: 'yes\r' }],
+    }).result).toEqual({ a: 'yes' });
+
+    // if: false takes else first (requiring b), then asks deferred optional a
+    expect(runScriptedCase({
+      schema: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } }, if: false, then: { required: ['a'] }, else: { required: ['b'] } },
+      steps: [
+        { wait: 'Enter the value for b: (required)', send: 'alt\r' },
+        { wait: 'Enter the value for a:', send: '\r' },
+      ],
+    }).result).toEqual({ a: null, b: 'alt' });
+
+    // if: { not: { required: ['a'] } } with a left empty
+    expect(runScriptedCase({
+      schema: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } }, if: { not: { required: ['a'] } }, then: { required: ['b'] } },
+      steps: [
+        { wait: 'Enter the value for a:', send: '\r' },
+        { wait: 'Enter the value for b: (required)', send: 'fallback\r' },
+      ],
+    }).result).toEqual({ a: null, b: 'fallback' });
+
+    // format: url inside not refuses a URL
+    const rNotUrl = runScriptedCase({
+      schema: { type: 'object', properties: { u: { type: 'string', not: { format: 'url' } } } },
+      steps: [
+        { wait: 'Enter the value for u:', send: 'https://example.com\r' },
+        { wait: 'u: must not match the forbidden form', send: `${'\x7f'.repeat(19)}plain\r` },
+      ],
+    });
+    expect(rNotUrl.result).toEqual({ u: 'plain' });
+
+    // $anchor outside usual places (components)
+    expect(runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: { x: { $ref: '#custom' } },
+        components: { schemas: { X: { $anchor: 'custom', type: 'string', description: 'From components' } } },
+      },
+      steps: [{ wait: 'From components', send: 'found\r' }],
+    }).result).toEqual({ x: 'found' });
+
+    // not with only const names the value
+    const rNotConst = runScriptedCase({
+      schema: { type: 'object', properties: { role: { type: 'string', not: { const: 'root' } } } },
+      steps: [
+        { wait: 'Enter the value for role:', send: 'root\r' },
+        { wait: 'role: must not be root', send: '\x7f\x7f\x7f\x7fuser\r' },
+      ],
+    });
+    expect(rNotConst.result).toEqual({ role: 'user' });
+
+    // Dec 28, 2026 refused for date-time
+    const rDt = runScriptedCase({
+      schema: { type: 'object', properties: { dt: { type: 'string', format: 'date-time' } } },
+      steps: [
+        { wait: 'Enter the value for dt:', send: 'Dec 28, 2026\r' },
+        { wait: 'dt: must be a date and time like 2024-01-31T10:30:00Z', send: `${'\x7f'.repeat(12)}2026-12-28 10:00\r` },
+      ],
+    });
+    expect(rDt.result).toEqual({ dt: '2026-12-28 10:00' });
+  }, 60_000);
+
+  test('C: $ref target inside $defs with format: url or invalid pattern is sanitized', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        site: { type: 'string', not: { $ref: '#/$defs/badUrl' } },
+        note: { type: 'string' },
+      },
+      required: ['site'],
+      if: { properties: { site: { $ref: '#/$defs/checkSite' } } },
+      then: { required: ['note'] },
+      $defs: {
+        badUrl: { format: 'url' },
+        checkSite: { const: 'go', pattern: '(' },
+      },
+    };
+    const r = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for site:', send: 'https://example.com\r' },
+        { wait: 'site: must not match the forbidden form', send: `${'\x7f'.repeat(19)}go\r` },
+        { wait: 'Enter the value for note: (required)', send: 'ok\r' },
+      ],
+    });
+    expect(r.status).toBe(0);
+    expect(r.result).toEqual({ site: 'go', note: 'ok' });
+    expect(r.transcript.join('\n')).toContain('Invalid regex pattern: (');
+  }, 30_000);
+});

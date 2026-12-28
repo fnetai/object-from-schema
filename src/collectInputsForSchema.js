@@ -36,8 +36,8 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
     // If we have allOf with if/then conditions, evaluate them first to determine required fields
     if (node.allOf) {
       for (const subSchema of node.allOf) {
-        if (subSchema.if && subSchema.then && subSchema.then.required) {
-          const conditionMet = conditionHolds(subSchema.if, obj);
+        if (subSchema.if !== undefined && subSchema.then && subSchema.then.required) {
+          const conditionMet = conditionHolds(subSchema.if, obj, { rootSchema });
           if (conditionMet) {
             conditionalRequiredFields = [...conditionalRequiredFields, ...subSchema.then.required];
           }
@@ -133,8 +133,8 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
   if (node.allOf) {
     for (const subSchema of node.allOf) {
       // Special handling for if/then/else conditions
-      if (subSchema.if && (subSchema.then || subSchema.else)) {
-        const conditionMet = conditionHolds(subSchema.if, obj);
+      if (subSchema.if !== undefined && (subSchema.then || subSchema.else)) {
+        const conditionMet = conditionHolds(subSchema.if, obj, { rootSchema });
 
         if (conditionMet && subSchema.then) {
           // If condition is met, process the 'then' schema
@@ -178,7 +178,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
   }
 
   // Process conditional schemas (if/then/else)
-  if (node.if) {
+  if (node.if !== undefined) {
     obj = await processConditional(node, path, obj, { rootSchema, deferred, requiredFields });
   }
 

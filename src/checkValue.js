@@ -1,30 +1,51 @@
-import { buildSchemaModel, check, checkFormat, formatFaultLines } from '@fnet/schema';
+import { buildSchemaModel, check, checkFormat, formatFaultLines, resolveLocalRef } from '@fnet/schema';
+import { findAnchor } from './resolveRef';
 
 /**
- * Single-value validator backed by `@fnet/schema`.
+ * Single-value and condition validator backed by `@fnet/schema`.
  *
- * Builds the model directly from the value keywords of one question (never calls `inspectSchema`,
- * so uncovered keywords elsewhere in the schema never block an interactive prompt).
+ * Builds models directly from the schema keywords (never calls `inspectSchema`, so uncovered
+ * keywords elsewhere never block an interactive prompt).
  *
  * Compatibility kept vs 0.1.26:
- * - `format: "url"` is checked as `"uri"` (so `https://a.b` and `http://localhost` remain valid).
+ * - `format: "url"` is checked as `"uri"` everywhere (including inside `not` and `if`).
  * - `format: "time"` accepts `checkFormat("time", v)` or `HH:MM` / `HH:MM:SS` with real numbers.
  * - `format: "date-time"` accepts `checkFormat("date-time", v)`, real `YYYY-MM-DD`, or
  *   `YYYY-MM-DD[T ]HH:MM(:SS(.frac)?)?(tz)?` with real date/time numbers.
- * - Invalid regex patterns or unbuildable single-value schemas warn once and let the value through.
+ * - An invalid `pattern` or uncompilable `$ref`/`not` drops ONLY that keyword (warns once) and
+ *   still checks every other keyword.
+ * - A `not` subschema with nothing checkable (e.g. unknown `format`, `title`, `contentEncoding`)
+ *   is ignored rather than refusing every answer.
+ * - `not` with only `enum` or `const` names the forbidden value(s).
  *
  * Lines come from `formatFaultLines(..., { mode: 'pipeline' })` (first fault only, never echoes
  * the user's typed value).
  */
 
 const VALUE_KEYWORDS = [
-  'type', 'nullable', 'enum', 'const', 'format', 'minLength', 'maxLength', 'pattern',
+  '$ref', 'type', 'nullable', 'enum', 'const', 'format', 'minLength', 'maxLength', 'pattern',
   'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'not',
 ];
+
+const CHECKABLE_KEYWORDS = new Set([
+  ...VALUE_KEYWORDS,
+  'anyOf', 'oneOf', 'allOf', 'if', 'then', 'else',
+  'properties', 'required', 'additionalProperties', 'patternProperties', 'propertyNames',
+  'minProperties', 'maxProperties', 'dependentRequired', 'dependentSchemas', 'dependencies',
+  'items', 'prefixItems', 'contains', 'minContains', 'maxContains', 'minItems', 'maxItems', 'uniqueItems',
+]);
+
+const KNOWN_FORMATS = new Set([
+  'date', 'time', 'date-time', 'iso-time', 'iso-date-time', 'duration',
+  'uri', 'uri-reference', 'uri-template', 'url', 'email', 'hostname',
+  'ipv4', 'ipv6', 'regex', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
+  'relative-json-pointer', 'byte', 'int32', 'int64',
+]);
 
 const SHORT_TIME_RE = /^(\d\d):(\d\d)(?::(\d\d))?$/;
 const DT_SPLIT_RE = /[tT ]/;
 
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const warned = new Set();
 
 export function warnOnce(key, message) {
@@ -62,18 +83,204 @@ function isRelaxedFormat(format) {
   return format === 'url' || format === 'time' || format === 'date-time';
 }
 
-function pickValueSchema(node) {
-  const out = {};
-  for (const key of VALUE_KEYWORDS) {
-    if (node[key] !== undefined) {
-      if (key === 'format' && isRelaxedFormat(node[key])) continue;
-      out[key] = node[key];
-    }
+function isCheckableNot(sub) {
+  if (typeof sub === 'boolean') return true;
+  if (!isObj(sub)) return false;
+  const keys = Object.keys(sub).filter((k) => CHECKABLE_KEYWORDS.has(k));
+  if (keys.length === 0) return false;
+  if (sub.format !== undefined && !KNOWN_FORMATS.has(sub.format)) return false;
+  return true;
+}
+
+function resolveAnyLocalRef(rootSchema, ref) {
+  if (!rootSchema || typeof rootSchema !== 'object') {
+    return { ok: false, reason: `unresolved $ref "${ref}"` };
   }
+  const resolved = resolveLocalRef(rootSchema, ref);
+  if (resolved.ok) return resolved;
+  if (typeof ref === 'string' && ref.startsWith('#') && ref.length > 1 && !ref.startsWith('#/')) {
+    const anchored = findAnchor(rootSchema, ref.slice(1));
+    if (anchored !== undefined) return { ok: true, target: anchored };
+  }
+  return resolved;
+}
+
+function createRefCtx(rootSchema) {
+  const defs = {};
+  const mapped = new Map();
+  let counter = 0;
+
+  return {
+    rootSchema,
+    defs,
+    rewriteRef(ref) {
+      if (typeof ref !== 'string' || !ref.startsWith('#')) return null;
+      if (mapped.has(ref)) return mapped.get(ref);
+      const res = resolveAnyLocalRef(rootSchema, ref);
+      if (!res.ok) return null;
+      const key = `__ofs_ref_${counter++}`;
+      const newRef = `#/$defs/${key}`;
+      mapped.set(ref, newRef);
+      defs[key] = sanitizeNode(res.target, this, { topLevelValue: false });
+      return newRef;
+    },
+    wrap(schema) {
+      if (!isObj(schema)) return schema;
+      const out = { ...schema };
+      if (Object.keys(defs).length > 0) out.$defs = { ...defs, ...(isObj(schema.$defs) ? schema.$defs : {}) };
+      return out;
+    },
+  };
+}
+
+function tryCompileSub(sub, refCtx) {
+  try {
+    buildSchemaModel(refCtx.wrap(sub), { useDefaults: false });
+    return true;
+  } catch (err) {
+    return err?.message || String(err);
+  }
+}
+
+function sanitizeNode(node, refCtx, { pickValueOnly = false, topLevelValue = false } = {}) {
+  if (typeof node === 'boolean') return node;
+  if (!isObj(node)) return node;
+
+  const out = {};
+  const entries = pickValueOnly
+    ? VALUE_KEYWORDS.filter((k) => node[k] !== undefined).map((k) => [k, node[k]])
+    : Object.entries(node);
+
+  for (const [key, val] of entries) {
+    if (key === 'pattern') {
+      if (typeof val === 'string') {
+        try {
+          new RegExp(val, 'u');
+          out.pattern = val;
+        } catch {
+          warnOnce(`pattern:${val}`, `Invalid regex pattern: ${val}`);
+        }
+      }
+      continue;
+    }
+
+    if (key === 'format') {
+      if (topLevelValue && isRelaxedFormat(val)) continue;
+      out.format = val === 'url' ? 'uri' : val;
+      continue;
+    }
+
+    if (key === '$ref') {
+      const rewritten = refCtx.rewriteRef(val);
+      if (rewritten) {
+        const probe = tryCompileSub({ $ref: rewritten }, refCtx);
+        if (probe === true) {
+          out.$ref = rewritten;
+        } else {
+          warnOnce(`ref:${val}:${probe}`, `Warning: could not resolve $ref "${val}" (${probe})`);
+        }
+      } else {
+        warnOnce(`ref:${val}`, `Warning: could not resolve $ref "${val}"`);
+      }
+      continue;
+    }
+
+    if (key === 'not') {
+      if (!isCheckableNot(val)) continue;
+      const cleanNot = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false });
+      if (isObj(cleanNot) && !isCheckableNot(cleanNot)) continue;
+      const probe = tryCompileSub(cleanNot, refCtx);
+      if (probe === true) {
+        out.not = cleanNot;
+      } else {
+        warnOnce(`not:${probe}`, `Warning: could not evaluate "not" schema (${probe})`);
+      }
+      continue;
+    }
+
+    if (key === 'properties' || key === 'patternProperties' || key === 'dependentSchemas') {
+      if (isObj(val)) {
+        const subMap = {};
+        for (const [pk, pv] of Object.entries(val)) {
+          subMap[pk] = sanitizeNode(pv, refCtx, { pickValueOnly: false, topLevelValue: false });
+        }
+        out[key] = subMap;
+      }
+      continue;
+    }
+
+    if (key === 'allOf' || key === 'anyOf' || key === 'oneOf' || key === 'prefixItems') {
+      if (Array.isArray(val)) {
+        out[key] = val.map((item) => sanitizeNode(item, refCtx, { pickValueOnly: false, topLevelValue: false }));
+      }
+      continue;
+    }
+
+    if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames' || key === 'contains' || key === 'if' || key === 'then' || key === 'else') {
+      out[key] = sanitizeNode(val, refCtx, { pickValueOnly: false, topLevelValue: false });
+      continue;
+    }
+
+    if (key === 'dependencies' && isObj(val)) {
+      const deps = {};
+      for (const [dk, dv] of Object.entries(val)) {
+        deps[dk] = Array.isArray(dv) ? dv : sanitizeNode(dv, refCtx, { pickValueOnly: false, topLevelValue: false });
+      }
+      out[key] = deps;
+      continue;
+    }
+
+    out[key] = val;
+  }
+
   return out;
 }
 
-function formatFirstFault(fault, path) {
+/**
+ * Build an `@fnet/schema` model for a single value schema or condition schema, dropping only
+ * individual keywords that fail to compile (with a single warning) while keeping all others.
+ *
+ * @param {object|boolean} schema
+ * @param {object} [rootSchema]
+ * @param {{ pickValueOnly?: boolean, topLevelValue?: boolean }} [options]
+ * @returns {{ model: object|null, empty: boolean }}
+ */
+export function buildSafeModel(schema, rootSchema, { pickValueOnly = false, topLevelValue = false } = {}) {
+  const refCtx = createRefCtx(rootSchema);
+  const clean = sanitizeNode(schema, refCtx, { pickValueOnly, topLevelValue });
+  if (typeof clean === 'boolean') {
+    return { model: buildSchemaModel(clean, { useDefaults: false }), empty: false };
+  }
+  if (!isObj(clean) || Object.keys(clean).length === 0) {
+    return { model: null, empty: true };
+  }
+  try {
+    return { model: buildSchemaModel(refCtx.wrap(clean), { useDefaults: false }), empty: false };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    warnOnce(`schema:${msg}`, `Warning: could not validate schema (${msg})`);
+    return { model: null, empty: true };
+  }
+}
+
+function formatSimpleNot(node, path) {
+  const sub = node?.not;
+  if (!isObj(sub)) return null;
+  const keys = Object.keys(sub).filter((k) => CHECKABLE_KEYWORDS.has(k));
+  if (keys.length === 1 && keys[0] === 'enum' && Array.isArray(sub.enum)) {
+    return `${path || 'input'}: must not be one of: ${sub.enum.join(', ')}`;
+  }
+  if (keys.length === 1 && keys[0] === 'const' && sub.const !== undefined) {
+    return `${path || 'input'}: must not be ${sub.const}`;
+  }
+  return null;
+}
+
+function formatFirstFault(fault, path, node) {
+  if (fault.keyword === 'not') {
+    const simple = formatSimpleNot(node, path);
+    if (simple) return simple;
+  }
   const adjusted = {
     ...fault,
     instancePath: path ? `/${escapePointer(path)}` : '',
@@ -82,23 +289,18 @@ function formatFirstFault(fault, path) {
   return lines[0] || `${path || 'input'}: invalid value`;
 }
 
-function firstFaultFor(node, input) {
+function firstFaultFor(node, input, rootSchema) {
   if (input === null || input === undefined) return null;
   if (!node || typeof node !== 'object') return null;
 
-  const valueSchema = pickValueSchema(node);
-  if (Object.keys(valueSchema).length > 0) {
+  const { model } = buildSafeModel(node, rootSchema, { pickValueOnly: true, topLevelValue: true });
+  if (model) {
     try {
-      const model = buildSchemaModel(valueSchema, { useDefaults: false });
       const faults = check(model, input);
       if (faults.length > 0) return faults[0];
     } catch (err) {
-      const key = err?.message || String(err);
-      if (node.pattern !== undefined) {
-        warnOnce(`pattern:${node.pattern}`, `Invalid regex pattern: ${node.pattern}`);
-      } else {
-        warnOnce(`schema:${key}`, `Warning: could not validate schema (${key})`);
-      }
+      const msg = err?.message || String(err);
+      warnOnce(`check:${msg}`, `Warning: could not validate value (${msg})`);
       return null;
     }
   }
@@ -123,13 +325,14 @@ function firstFaultFor(node, input) {
  * @param {Object} node - The schema of the value.
  * @param {any} input - The value.
  * @param {string} [path=''] - Where the value is, for the message.
+ * @param {{ rootSchema?: Object }} [options] - Optional root schema for resolving `$ref`s.
  * @returns {null|{message: string, constraint: string}} null when nothing is broken.
  */
-export function violationOf(node, input, path = '') {
-  const fault = firstFaultFor(node, input);
+export function violationOf(node, input, path = '', { rootSchema } = {}) {
+  const fault = firstFaultFor(node, input, rootSchema);
   if (!fault) return null;
   return {
-    message: formatFirstFault(fault, path),
+    message: formatFirstFault(fault, path, node),
     constraint: fault.keyword,
   };
 }
@@ -140,10 +343,11 @@ export function violationOf(node, input, path = '') {
  * @param {Object} node - The schema of the value.
  * @param {any} input - The value.
  * @param {string} path - Where the value is, for the message.
+ * @param {{ rootSchema?: Object }} [options] - Optional root schema for resolving `$ref`s.
  * @returns {true|string}
  */
-export default function checkValue(node, input, path) {
-  const violation = violationOf(node, input, path);
+export default function checkValue(node, input, path, { rootSchema } = {}) {
+  const violation = violationOf(node, input, path, { rootSchema });
   if (violation === null) return true;
   return violation.message;
 }

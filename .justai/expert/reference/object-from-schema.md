@@ -647,16 +647,25 @@ These keywords were not read in 0.1.25 and before, and are read from 0.1.26 on
 - Error messages use `formatFaultLines(..., { mode: 'pipeline' })` (first fault per question)
   and no longer append `(received: ...)`, so typed values on password prompts are never echoed.
   `"This field is required."` is unchanged.
-- `allOf` with `if` partitions properties into three groups (read by `if`, deferred branch-only
-  optional, and ordinary properties), removing the hardcoded `userType` exception.
-- **Kept compatible with 0.1.26:** `format: "url"` (checked as `uri`), `format: "time"` short
-  forms (`14:30`, `14:30:00`), `format: "date-time"` short forms (`2026-01-01`, `2026-12-28 10:00`),
-  invalid `pattern` regexes (warn once and allow value through), and unknown formats (allowed).
-- **Newly refused:** invalid calendar/clock values such as `25:99` (`time`) and `2026-02-31`
-  (`date-time`), `999.1.1.1` (`ipv4`), `a..b@c.de` (`email`), and invalid `uuid` / `hostname`.
+- `allOf` with `if` partitions properties into three groups (read by `if` and not owned by another
+  element's `then`/`else`, deferred branch-only optional including chained conditions, and
+  ordinary properties), removing the hardcoded `userType` exception.
+- Local `$ref` caching is now scoped per root schema, and relative file `$ref` caching uses the
+  resolved absolute path (avoiding cross-schema and cross-`cwd` collisions in the same process).
+- **Kept compatible with 0.1.26:** `format: "url"` (checked as `uri`, including inside `not` and
+  `if`), `format: "time"` short forms (`14:30`, `14:30:00`), `format: "date-time"` short forms
+  (`2026-01-01`, `2026-12-28 10:00`), invalid `pattern` regexes and uncompilable `$ref`/`not`
+  (drop only that keyword, warn once, keep checking the rest), uncheckable `not` subschemas
+  (e.g. unknown `format`, `title`, `contentEncoding`), `$anchor` fallback outside standard paths
+  (e.g. `components:`), and `not` naming forbidden `enum` / `const` values (`must not be one of: ...`
+  / `must not be ...`).
+- **Newly refused:** invalid calendar/clock values such as `25:99` (`time`), `2026-02-31` and
+  `Dec 28, 2026` (`date-time`), `999.1.1.1` (`ipv4`), `a..b@c.de` (`email`), and invalid `uuid` /
+  `hostname`.
 - **Newly accepted:** `14:30:00Z` (`time`), `::1` (`ipv6`), and `0.3` for `multipleOf: 0.1`.
-- **Conditions now enforced:** `minimum`, `pattern`, `not`, and nested object checks inside
-  `if` (absent/`null` values still fail unless the condition admits `null`).
+- **Conditions now enforced:** `minimum`, `pattern`, `not`, `$ref`, boolean `if: true`/`false`,
+  and nested object checks inside `if` (unanswered/`null` values still fail unless admitted by
+  the condition, and are stripped before evaluating `not: { required: [...] }`).
 - **Known pre-existing fault:** `data/test-prompt-types.yaml` passes string `styles` values
   (`"cyan"`) directly to Enquirer and throws a `TypeError`.
 

@@ -141,7 +141,7 @@ export const CASES = [
     schemaFile: 'data/test-keywords.yaml',
     steps: [
       { wait: 'Service name', send: 'admin\r' },
-      { wait: 'must not match the forbidden form', send: `${'\x7f'.repeat(5)}web\r` },
+      { wait: 'must not be one of: admin, root', send: `${'\x7f'.repeat(5)}web\r` },
       { wait: 'Country', send: '\x1b[B\r' },
       { wait: 'Enter the value for ports[0]:', send: '80\r' },
       { wait: 'must be >= 1024', send: '\x7f\x7f8080\r' },
