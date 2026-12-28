@@ -384,8 +384,8 @@ payment:
 ## Conditions and dependencies
 
 **`if` / `then` inside `allOf`.** Properties are sorted into three groups:
-1. Properties read by any `if` are asked in the first walk, in the order of `properties`, whether required or not.
-2. Properties named only by `then` or `else` (and not required by the schema) are deferred and asked only when the matching branch names them. A property in `then` or `else` that is also required by the schema is asked in the first walk.
+1. Properties read by an `if` and named by no other element's `then` or `else` are asked in the first walk, in the order of `properties`, whether required or not.
+2. Properties named by a `then` or `else` (and not required by the schema) are asked only when that branch holds, also when a later `if` reads them. So conditions can be chained: `kind` decides whether `provider` is asked, and `provider` whether `region` is. A property in `then` or `else` that is also required by the schema is asked in the first walk.
 3. Properties named by none of `if`, `then`, or `else` are ordinary properties and are asked in the first walk.
 
 ```yaml
