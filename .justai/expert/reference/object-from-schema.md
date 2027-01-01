@@ -590,15 +590,53 @@ The last two rows are from the source; they were not run one by one.
 
 ## Known faults
 
-Measured with the version this document describes; tracked in `fnetai/object-from-schema#4`.
+Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
 
 | What you see | Why | Until it is mended |
 | --- | --- | --- |
-| an optional array asks for an item | there is no question before the first item | none: the array gets at least one item |
-| a number item of an array that is left empty is `0` | the items of an array are asked without the check for an empty number | type the number |
-| `__back` does nothing | each question is run on its own, so there is no question to go back to | none |
-| an optional answer left empty is `null` | the empty answer is kept as `null`, not left out | remove `null` values from the result |
-| an `x-prompt` on an object, or one with a `type` other than `multiselect` on an array, changes nothing | it is not read there (`fnetai/object-from-schema#7`) | none: the array is asked item by item, the object property by property |
+| `dependentRequired` reads truthy values rather than property presence | `false`, `0`, or `""` does not trigger dependent fields | kept for compatibility with existing schemas |
+| typing `__skip` in a piped `number` / `numeral` prompt is swallowed by Enquirer's `NumberPrompt` | Enquirer rejects non-numeric keypresses on number prompts | send an empty line (no default) or use `Ctrl+O` in a TTY |
+| `Shift+Tab` in Windows ConPTY | not verified on a Windows VM in this release | `__back` word command works on non-secret text prompts |
+
+## Changed in 0.2.0
+
+- **Single inner door (`src/ask.js`):** every prompt in `src/` now goes through a per-call
+  `createSession()` and `src/ask.js` is the only file importing `@fnet/prompt`. `src/promptManager.js`
+  and unused `handleValidationError` in `src/errorHandler.js` are removed.
+- **Navigation and replay:**
+  - `Shift+Tab` goes back (single or multi-step); `Ctrl+O` skips an optional field (chosen over
+    `Ctrl+X`, which Enquirer binds to `toggleCursor`). Key hints appear in the footer only in a TTY.
+  - Each walk starts from a fresh `structuredClone(ref)`. Recorded answers store the value after
+    `result`; replay matches `(path, kind)` without re-running `asker`, `validate`, or `result`,
+    and truncates the tail on branch change.
+  - Multi-back restores popped answers as `initial`, except for secret (`password`/`invisible`)
+    prompts.
+  - Word commands: `__back` is ignored on secret prompts (only `Shift+Tab` goes back); `__skip`
+    is intercepted before `validate`, `result`, and coercion on optional prompts.
+- **Optional empty fields omitted:** skipped or empty optional fields are omitted from JSON and
+  YAML (and deleted from `ref` when cleared, including inside `allOf`/`if`/dependent branches),
+  unless the schema itself allows `null` (`type` includes `'null'`, `const: null`, `enum` includes
+  `null`, or `nullable: true`).
+- **Arrays (`fnetai/object-from-schema#4`):**
+  - Existing items in `ref` are preserved instead of overwritten at item 0; the user is asked
+    `"Do you want to add another item to <label>?"`.
+  - Empty/absent optional arrays without `minItems > 0` ask `"Add an item to <label>?"` first
+    (`initial: false`); declining omits the field (or returns `[]` for an existing empty array or
+    optional root array).
+  - Secret prompts (`password`, `invisible`) no longer echo `[Current: ...]`.
+- **Single-question `x-prompt` (`fnetai/object-from-schema#7`):**
+  - On an array: `x-prompt.type === 'list'`, `x-prompt.type === 'multiselect'` (with `choices`,
+    `items.enum`, or `items.items.enum`), or any `x-prompt` with both `type` and `result` is asked
+    as one question.
+  - On an object/map: any `x-prompt` with both `type` and `result` (including `input`) is asked
+    as one question (no special case for `additionalProperties`).
+  - `type: 'input'` without `result` keeps item-by-item / entry-by-entry prompting.
+- **ANSI style resolver (`src/styles.js`, `fnetai/object-from-schema#13`):**
+  - Zero-dependency resolver converting Enquirer/`ansi-colors` names and dot-chains (`"bold.blue"`,
+    `"cyan"`, `"dim"`, `bg*`) into chainable wrapper functions so derived getters like
+    `this.styles.primary.dim` work. Functions and boolean `enabled`/`visible` pass through; unknown
+    or invalid styles throw a single clear `Error`.
+  - `data/test-prompt-types.yaml` now runs to completion (exit 0) instead of crashing.
 
 ## Mended in 0.1.26
 
@@ -671,12 +709,14 @@ These keywords were not read in 0.1.25 and before, and are read from 0.1.26 on
 
 ## Local verification (`bun test`)
 
-Run `fnode build && bun test test` locally to verify all scripted PTY transcripts against the
-`0.1.26` baseline, the three-group `allOf`/`if` cases, and `@fnet/schema` compatibility rules.
+Run `fnode build && bun test` locally to verify all scripted PTY transcripts against the `0.2.0`
+baseline (`test/baseline-0.2.0.json`), the three-group `allOf`/`if` cases, `@fnet/schema`
+compatibility rules, and `test/v020.test.js` (invariants, navigation, single-question `x-prompt`,
+and style resolution).
 
 ## What this document was checked with
 
-`@fnet/object-from-schema` 0.1.27 (built with the Bun runtime and `@fnet/schema` 0.1.2), and
-0.1.26 from npm (used to capture the `test/baseline-0.1.26.json` yardstick). All 20 `data/test-*.yaml`
-schemas (plus paired `ref-user.yaml` and `ref-project.yaml` runs) were exercised in a pseudo
-terminal via `bun test test`.
+`@fnet/object-from-schema` 0.2.0 (built with the Bun runtime and `@fnet/schema` 0.1.x), compared
+side-by-side against published 0.1.27 from npm (`test/baseline-0.1.26.json` is retained for history).
+All 20 `data/test-*.yaml` schemas (plus paired `ref-user.yaml` and `ref-project.yaml` runs) were
+exercised in a pseudo terminal via `bun test`.

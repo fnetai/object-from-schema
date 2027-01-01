@@ -179,7 +179,7 @@ describe('review regression cases (chained conditions, partial faults, $ref/bool
         { wait: 'Enter the value for b: (required)', send: 'alt\r' },
         { wait: 'Enter the value for a:', send: '\r' },
       ],
-    }).result).toEqual({ a: null, b: 'alt' });
+    }).result).toEqual({ b: 'alt' });
 
     // if: { not: { required: ['a'] } } with a left empty
     expect(runScriptedCase({
@@ -188,7 +188,7 @@ describe('review regression cases (chained conditions, partial faults, $ref/bool
         { wait: 'Enter the value for a:', send: '\r' },
         { wait: 'Enter the value for b: (required)', send: 'fallback\r' },
       ],
-    }).result).toEqual({ a: null, b: 'fallback' });
+    }).result).toEqual({ b: 'fallback' });
 
     // format: url inside not refuses a URL
     const rNotUrl = runScriptedCase({
@@ -325,7 +325,7 @@ describe('review regression cases (chained conditions, partial faults, $ref/bool
       ],
     });
     expect(rDeepBad.status).toBe(0);
-    expect(rDeepBad.result.note).toBeNull();
+    expect(rDeepBad.result.note).toBeUndefined();
     expect(rDeepBad.transcript.join('\n')).not.toContain('Enter the value for note: (required)');
     expect(rDeepBad.transcript.join('\n')).not.toContain('could not resolve');
   }, 30_000);

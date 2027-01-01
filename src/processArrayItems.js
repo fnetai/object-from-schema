@@ -1,5 +1,3 @@
-import fnetPrompt from '@fnet/prompt';
-
 import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import collectInputsForSchema from "./collectInputsForSchema";
@@ -8,23 +6,45 @@ import resolveRef from "./resolveRef";
 import { validateArray } from './validators';
 import { memberOfEnum } from './choiceValue';
 import checkValue from './checkValue';
+import { OMIT_VALUE } from './ask';
+import { allowsNull, isSecretPrompt } from './xPrompt';
+
+function summarizeExisting(items) {
+  const count = items.length;
+  const allPrimitive = items.every((item) => item === null || typeof item !== 'object');
+  if (!allPrimitive) {
+    return `${count} item(s)`;
+  }
+  const preview = items.map((item) => String(item)).join(', ');
+  if (preview.length <= 60) {
+    return `${count} item(s): ${preview}`;
+  }
+  return `${count} item(s): ${preview.slice(0, 57)}...`;
+}
 
 /**
  * Process `items` for array types in a JSON schema.
  * Supports nested objects, `oneOf`, `anyOf`, `allOf`, and `$ref` within the `items` schema.
  * Handles array constraints like minItems, maxItems, and uniqueItems.
+ * Preserves existing items from `ref` when present.
  *
  * @param {Object} itemsSchema - The schema defining the array items.
  * @param {string} path - The current path in the schema.
  * @param {Object} options - Additional options.
  * @param {Object} options.rootSchema - The root schema to resolve $refs.
- * @param {Object} options.arraySchema - The parent array schema with constraints.
- * @returns {Promise<Array>} The collected array items.
+ * @param {Object} options.session - Active per-call prompt session.
+ * @param {Object} [options.arraySchema] - The parent array schema with constraints.
+ * @param {Array} [options.existingValue] - Existing array value from `ref`.
+ * @param {boolean} [options.isRequired] - Whether this array field is required.
+ * @returns {Promise<Array|symbol|null>} The collected array items, `null`, or `OMIT_VALUE`.
  */
-export default async function processArrayItems(itemsSchema, path, { rootSchema, arraySchema = {} }) {
-  const arrayItems = [];
-  let addMore = true;
-  let index = 0;
+export default async function processArrayItems(
+  itemsSchema,
+  path,
+  { rootSchema, session, arraySchema = {}, existingValue, isRequired = false } = {}
+) {
+  const label = path || 'the array';
+  const arrayItems = Array.isArray(existingValue) ? [...existingValue] : [];
 
   // Extract array constraints
   const minItems = arraySchema.minItems;
@@ -34,7 +54,7 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
   // Check for x-prompt attribute
   const xPrompt = arraySchema['x-prompt'];
 
-  // Display array constraints to the user
+  // Display array constraints to the user (suppressed during replay)
   let constraintsMessage = '';
   if (minItems !== undefined) {
     constraintsMessage += `\nMinimum items: ${minItems}`;
@@ -49,39 +69,45 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
   // What the array is, before its first item
   const about = arraySchema.description || arraySchema.title;
   if (about) {
-    console.log(path ? `${path}: ${about}` : about);
+    session.log(path ? `${path}: ${about}` : about);
   }
 
   if (constraintsMessage) {
-    console.log(`Array constraints for ${path}:${constraintsMessage}`);
+    session.log(`Array constraints for ${label}:${constraintsMessage}`);
   }
 
   // If x-prompt has type multiselect and items has enum, use that instead of individual prompts
   if (xPrompt && xPrompt.type === 'multiselect' && itemsSchema && (itemsSchema.enum || (itemsSchema.items && itemsSchema.items.enum))) {
-    // Get enum values from either itemsSchema.enum or itemsSchema.items.enum
     const enumValues = itemsSchema.enum || (itemsSchema.items && itemsSchema.items.enum) || [];
-
-    const choices = enumValues.map(value => ({
+    const choices = enumValues.map((value) => ({
       name: value.toString(),
-      value: value,
-      message: value.toString()
+      value,
+      message: value.toString(),
     }));
 
-    // The name of a question is where its answer is kept, and a dot in it is read as a path:
-    // `a.tags` would be kept as `{ a: { tags } }` and not found again. So the name is a
-    // fixed word, here and for each item below.
-    const promptConfig = {
+    const answer = await session.ask({
+      path: label,
+      title: arraySchema.title,
+      description: arraySchema.description,
+      message: xPrompt.message || `Select items for ${label}:`,
+      kind: 'multiselect',
+      schema: arraySchema,
       type: 'multiselect',
-      name: 'items',
-      message: xPrompt.message || `Select items for ${path}:`,
-      choices: choices,
-      ...(xPrompt.hint ? { hint: xPrompt.hint } : {}),
-      ...(xPrompt.prefix ? { prefix: xPrompt.prefix } : {}),
-      ...(xPrompt.footer ? { footer: xPrompt.footer } : {}),
-    };
+      required: isRequired,
+      secret: false,
+      skippable: !isRequired,
+      choices,
+      initial: arrayItems.length > 0 ? arrayItems : undefined,
+      toValue: (raw) => memberOfEnum(enumValues, raw || []),
+      xPrompt,
+    });
 
-    const answer = await fnetPrompt([promptConfig]);
-    return memberOfEnum(enumValues, answer.items || []);
+    if (answer === OMIT_VALUE) {
+      return arrayItems.length > 0
+        ? arrayItems
+        : (allowsNull(arraySchema) ? null : OMIT_VALUE);
+    }
+    return answer;
   }
 
   // An item written as a $ref to one value (a text, a number, a yes or no) is asked as that
@@ -100,122 +126,160 @@ export default async function processArrayItems(itemsSchema, path, { rootSchema,
     }
   }
 
+  let addMore = true;
+  let index = arrayItems.length;
+
+  // Preserve existing items from `ref` instead of overwriting them on item 0.
+  if (arrayItems.length > 0) {
+    session.log(`${label} already has ${summarizeExisting(arrayItems)}.`);
+    if (maxItems !== undefined && arrayItems.length >= maxItems) {
+      session.log(`Maximum number of items (${maxItems}) reached.`);
+      addMore = false;
+    } else if (minItems === undefined || arrayItems.length >= minItems) {
+      const more = await session.ask({
+        path: `${label}[add-more-after-existing]`,
+        message: `Do you want to add another item to ${label}?`,
+        kind: 'confirm',
+        type: 'confirm',
+        required: false,
+        secret: false,
+        skippable: false,
+        initial: false,
+      });
+      addMore = Boolean(more && more !== OMIT_VALUE);
+    }
+  } else if (!isRequired && !(minItems > 0)) {
+    const addFirst = await session.ask({
+      path: `${label}[add-first]`,
+      message: `Add an item to ${label}?`,
+      kind: 'confirm',
+      type: 'confirm',
+      required: false,
+      secret: false,
+      skippable: true,
+      initial: false,
+    });
+    if (!addFirst || addFirst === OMIT_VALUE) {
+      if (Array.isArray(existingValue)) return [];
+      return allowsNull(arraySchema) ? null : OMIT_VALUE;
+    }
+  }
+
+  let retryCount = 0;
   while (addMore) {
     const itemPath = `${path}[${index}]`;
+    const askKey = retryCount > 0 ? `${itemPath}#${retryCount}` : itemPath;
 
     let processedItem = {};
 
-    // Forward resolution for items under `oneOf`, `anyOf`, `allOf`, or `$ref`
     if (itemsSchema.$ref) {
       try {
-        // Resolve the $ref using the enhanced resolver
         const refSchema = await resolveRef(itemsSchema.$ref, rootSchema);
-        processedItem = await collectInputsForSchema(refSchema, itemPath, refSchema.required || [], {}, { rootSchema });
+        processedItem = await collectInputsForSchema(refSchema, askKey, refSchema.required || [], {}, { rootSchema, session });
       } catch (error) {
         console.error(`Error resolving reference ${itemsSchema.$ref}: ${error.message}`);
         throw error;
       }
     } else if (itemsSchema.oneOf) {
-      // If `oneOf` is used, allow the user to select one of the available options
-      processedItem = await processOneOf(itemsSchema, itemPath, {}, { rootSchema, type_selection: true });
+      processedItem = await processOneOf(itemsSchema, askKey, {}, { rootSchema, session, type_selection: true });
     } else if (itemsSchema.anyOf) {
-      // If `anyOf` is used, allow the user to select multiple of the available options
-      processedItem = await processAnyOf(itemsSchema, itemPath, {}, { rootSchema });
+      processedItem = await processAnyOf(itemsSchema, askKey, {}, { rootSchema, session });
     } else if (itemsSchema.allOf) {
-      // If `allOf` is used, process all sub-schemas and merge results
       for (const subSchema of itemsSchema.allOf) {
-        const collectedSubSchema = await collectInputsForSchema(subSchema, itemPath, subSchema.required || [], {}, { rootSchema });
+        const collectedSubSchema = await collectInputsForSchema(subSchema, askKey, subSchema.required || [], {}, { rootSchema, session });
         Object.assign(processedItem, collectedSubSchema);
       }
     } else if (itemsSchema.type === 'object') {
-      // Handle object types by collecting inputs for each property
-      processedItem = await collectInputsForSchema(itemsSchema, itemPath, itemsSchema.required || [], {}, { rootSchema });
+      processedItem = await collectInputsForSchema(itemsSchema, askKey, itemsSchema.required || [], {}, { rootSchema, session });
     } else {
-      // Handle primitive types without `$ref`, `oneOf`, `anyOf`, `allOf`
-      // An item with an enum is chosen from it, as a property is
       const promptType = itemsSchema.enum ? 'select' : getPromptType(itemsSchema.type, itemsSchema.subtype);
-
-      // An item is held to its schema the way a property is (see checkValue.js)
+      const isSecret = isSecretPrompt(itemsSchema, promptType);
       const toValue = (answer) => memberOfEnum(itemsSchema.enum, answer);
       const validateItem = (input) => checkValue(itemsSchema, toValue(input), itemPath, { rootSchema });
 
-      const question = {
-        type: promptType,
-        name: 'item',
+      const choices = itemsSchema.enum
+        ? itemsSchema.enum.map((value) => ({
+            name: value.toString(),
+            value,
+            message: value.toString(),
+          }))
+        : undefined;
+
+      const answer = await session.ask({
+        path: askKey,
+        title: itemsSchema.title,
+        description: itemsSchema.description,
         message: `Enter the value for ${itemPath}:`,
-        validate: validateItem
-      };
-
-      if (itemsSchema.enum) {
-        question.choices = itemsSchema.enum.map(value => ({
-          name: value.toString(),
-          value: value,
-          message: value.toString()
-        }));
-      }
-
-      const answer = await fnetPrompt([question]);
-      processedItem = toValue(answer.item);
+        kind: promptType,
+        schema: itemsSchema,
+        type: promptType,
+        required: true,
+        secret: isSecret,
+        skippable: false,
+        choices,
+        validate: validateItem,
+        toValue,
+      });
+      processedItem = answer;
     }
 
     // Check for uniqueness if required
-    if (uniqueItems && arrayItems.some(item => JSON.stringify(item) === JSON.stringify(processedItem))) {
-      console.log('Warning: This item is already in the array. Items must be unique.');
-      // Ask if they want to try again
-      const { tryAgain } = await fnetPrompt([
-        {
-          type: 'confirm',
-          name: 'tryAgain',
-          message: 'Do you want to enter a different value?',
-          initial: true
-        }
-      ]);
+    if (uniqueItems && arrayItems.some((item) => JSON.stringify(item) === JSON.stringify(processedItem))) {
+      session.log('Warning: This item is already in the array. Items must be unique.');
+      const tryAgain = await session.ask({
+        path: `${askKey}[retry]`,
+        message: `Do you want to enter a different value for ${label}?`,
+        kind: 'confirm',
+        type: 'confirm',
+        required: false,
+        secret: false,
+        skippable: false,
+        initial: true,
+      });
 
-      if (tryAgain) {
-        continue; // Skip adding this item and try again
+      if (tryAgain && tryAgain !== OMIT_VALUE) {
+        retryCount++;
+        continue;
       }
     }
 
-    // Add the processed item to the array
+    retryCount = 0;
     arrayItems.push(processedItem);
 
-    // Check if we've reached the maximum number of items
     if (maxItems !== undefined && arrayItems.length >= maxItems) {
-      console.log(`Maximum number of items (${maxItems}) reached.`);
+      session.log(`Maximum number of items (${maxItems}) reached.`);
       break;
     }
 
-    // If we haven't reached the minimum number of items, don't ask if they want to add more
     if (minItems !== undefined && arrayItems.length < minItems) {
-      console.log(`You need to add at least ${minItems - arrayItems.length} more item(s).`);
+      session.log(`You need to add at least ${minItems - arrayItems.length} more item(s).`);
       addMore = true;
     } else {
-      // Ask user if they want to add more items to the array
-      const { moreItems } = await fnetPrompt([
-        {
-          type: 'confirm',
-          name: 'moreItems',
-          message: `Do you want to add another item to ${path || 'the array'}?`,
-          initial: false
-        }
-      ]);
+      const moreItems = await session.ask({
+        path: `${itemPath}[add-more]`,
+        message: `Do you want to add another item to ${label}?`,
+        kind: 'confirm',
+        type: 'confirm',
+        required: false,
+        secret: false,
+        skippable: false,
+        initial: false,
+      });
 
-      addMore = moreItems;
+      addMore = Boolean(moreItems && moreItems !== OMIT_VALUE);
     }
 
     index++;
   }
 
-  // Final validation of the array
   const arrayValidation = validateArray(arrayItems, {
     minItems,
     maxItems,
-    uniqueItems
+    uniqueItems,
   });
 
   if (arrayValidation !== true) {
-    console.log(`Warning: ${arrayValidation}`);
-    // We could ask the user to fix the array here, but for now we'll just warn them
+    session.log(`Warning: ${arrayValidation}`);
   }
 
   return arrayItems;

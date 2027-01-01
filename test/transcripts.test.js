@@ -5,7 +5,7 @@ import { CASES } from './cases.js';
 import { runScriptedCase } from './pty-runner.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
-const BASELINE = JSON.parse(fs.readFileSync(path.join(import.meta.dir, 'baseline-0.1.26.json'), 'utf8'));
+const BASELINE = JSON.parse(fs.readFileSync(path.join(import.meta.dir, 'baseline-0.2.0.json'), 'utf8'));
 
 function loadData(rel) {
   return Bun.YAML.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));

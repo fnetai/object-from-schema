@@ -1,7 +1,7 @@
-import fnetPrompt from '@fnet/prompt';
-
 import processSchemaProperty from './processSchemaProperty';
 import { violationOf } from './checkValue';
+import { OMIT_VALUE } from './ask';
+import { allowsNull } from './xPrompt';
 
 /**
  * The entries of a map: an object whose names the schema does not list, such as `env`.
@@ -52,9 +52,10 @@ function schemaOfEntry(node, name) {
  * @param {Object} obj - The object collected so far; entries are added to it.
  * @param {Object} options - Additional options.
  * @param {Object} options.rootSchema - The root schema to resolve $refs.
+ * @param {Object} options.session - Active per-call prompt session.
  * @returns {Promise<Object>} The same object.
  */
-export default async function processEntries(node, path, obj, { rootSchema } = {}) {
+export default async function processEntries(node, path, obj, { rootSchema, session } = {}) {
   const where = path.replace(/\.$/, '') || 'the object';
   const { minProperties, maxProperties } = node;
   const count = () => Object.keys(obj).length;
@@ -77,33 +78,48 @@ export default async function processEntries(node, path, obj, { rootSchema } = {
   };
 
   let first = true;
+  let step = 0;
   while (maxProperties === undefined || count() < maxProperties) {
     // Below the least number of entries there is nothing to choose: the next one is asked.
     if (minProperties === undefined || count() >= minProperties) {
-      const { more } = await fnetPrompt([
-        {
-          type: 'confirm',
-          name: 'more',
-          message: `Do you want to add ${first ? 'an' : 'another'} entry to ${where}?`,
-          initial: false
-        }
-      ]);
-      if (!more) break;
+      const more = await session.ask({
+        path: `${where}[entry-more-${step}]`,
+        message: `Do you want to add ${first ? 'an' : 'another'} entry to ${where}?`,
+        kind: 'confirm',
+        type: 'confirm',
+        required: false,
+        secret: false,
+        skippable: false,
+        initial: false,
+      });
+      if (!more || more === OMIT_VALUE) break;
     }
     first = false;
 
-    const answer = await fnetPrompt([
-      {
-        type: 'input',
-        name: 'name',
-        message: `Name of the entry in ${where}:`,
-        validate: checkName
-      }
-    ]);
-    const name = answer.name.trim();
+    const rawName = await session.ask({
+      path: `${where}[entry-name-${step}]`,
+      message: `Name of the entry in ${where}:`,
+      kind: 'input',
+      type: 'input',
+      required: true,
+      secret: false,
+      skippable: false,
+      validate: checkName,
+    });
+    const name = String(rawName).trim();
+    const entrySchema = schemaOfEntry(node, name);
 
-    const value = await processSchemaProperty(name, schemaOfEntry(node, name), path, [name], undefined, { rootSchema });
-    obj[name] = value === undefined ? null : value;
+    const value = await processSchemaProperty(name, entrySchema, path, [name], undefined, { rootSchema, session });
+    if (value === OMIT_VALUE || value === undefined) {
+      if (allowsNull(entrySchema)) {
+        obj[name] = null;
+      } else {
+        delete obj[name];
+      }
+    } else {
+      obj[name] = value;
+    }
+    step++;
   }
 
   return obj;

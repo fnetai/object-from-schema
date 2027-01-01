@@ -149,6 +149,6 @@ describe('allOf/if three-group property partitioning', () => {
       ],
     });
     expect(run.status).toBe(0);
-    expect(run.result).toEqual({ kind: null });
+    expect(run.result).toEqual({});
   });
 });

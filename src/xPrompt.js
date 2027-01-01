@@ -1,0 +1,94 @@
+// Shared x-prompt and schema-nullability helpers used across prompt sites.
+
+export function allowsNull(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.const === null) return true;
+  if (Array.isArray(node.enum) && node.enum.includes(null)) return true;
+  if (node.type === 'null') return true;
+  if (Array.isArray(node.type) && node.type.includes('null')) return true;
+  if (node.nullable === true) return true;
+  return false;
+}
+
+export function normalizeChoices(choices) {
+  if (!Array.isArray(choices)) return undefined;
+  if (choices.length > 0 && typeof choices[0] === 'string') {
+    return choices.map((choice) => ({
+      name: choice,
+      value: choice,
+      message: choice,
+    }));
+  }
+  return choices;
+}
+
+export function parseValidateFn(raw, fallback) {
+  if (typeof raw === 'function') return raw;
+  if (typeof raw === 'string') {
+    try {
+      // eslint-disable-next-line no-new-func
+      const fn = new Function('return ' + raw)();
+      if (typeof fn === 'function') return fn;
+    } catch {
+      console.warn(`Failed to parse validate function: ${raw}`);
+    }
+  }
+  return fallback;
+}
+
+export function parseResultFn(raw) {
+  if (typeof raw === 'function') return raw;
+  if (typeof raw === 'string') {
+    try {
+      // eslint-disable-next-line no-new-func
+      const fn = new Function('return ' + raw)();
+      if (typeof fn === 'function') return fn;
+    } catch {
+      console.warn(`Failed to parse result function: ${raw}`);
+    }
+  }
+  return undefined;
+}
+
+export function isObjectXPrompt(node) {
+  const xp = node?.['x-prompt'];
+  return xp !== null && typeof xp === 'object' && !Array.isArray(xp);
+}
+
+/**
+ * Whether an array schema should be asked as a single question.
+ * - `x-prompt.type === 'list'`
+ * - `x-prompt.type === 'multiselect'` with `choices`, `items.enum`, or `items.items.enum`
+ * - `x-prompt` with both `type` and `result` (including `input`)
+ */
+export function isSingleQuestionArray(node) {
+  if (!isObjectXPrompt(node)) return false;
+  const xp = node['x-prompt'];
+  if (xp.type === 'list') return true;
+  if (xp.type === 'multiselect') {
+    if (Array.isArray(xp.choices)) return true;
+    if (Array.isArray(node.items?.enum)) return true;
+    if (Array.isArray(node.items?.items?.enum)) return true;
+  }
+  if (xp.type && xp.result) return true;
+  return false;
+}
+
+/**
+ * Whether an object/map schema should be asked as a single question.
+ * Any `x-prompt` with both `type` and `result` (including `input`) is one question;
+ * no special case for `additionalProperties`.
+ */
+export function isSingleQuestionObject(node) {
+  if (!isObjectXPrompt(node)) return false;
+  const xp = node['x-prompt'];
+  return Boolean(xp.type && xp.result);
+}
+
+export function isSecretPrompt(node, promptType) {
+  if (promptType === 'password' || promptType === 'invisible') return true;
+  if (node?.subtype === 'password' || node?.subtype === 'invisible') return true;
+  const xp = node?.['x-prompt'];
+  if (xp && typeof xp === 'object' && (xp.type === 'password' || xp.type === 'invisible')) return true;
+  return false;
+}

@@ -1,6 +1,7 @@
-import fnetPrompt from '@fnet/prompt';
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from "./processSchemaProperty";
+import { OMIT_VALUE } from './ask';
+import { allowsNull } from './xPrompt';
 
 /**
  * Process dependencies in a JSON schema.
@@ -11,24 +12,25 @@ import processSchemaProperty from "./processSchemaProperty";
  * @param {Object} data - The current data object to evaluate against the dependencies.
  * @param {Object} options - Additional options.
  * @param {Object} options.rootSchema - The root schema to resolve $refs.
+ * @param {Object} options.session - Active per-call prompt session.
  * @returns {Promise<Object>} The collected data with dependencies resolved.
  */
-export default async function processDependencies(schema, path, data, { rootSchema }) {
+export default async function processDependencies(schema, path, data, { rootSchema, session } = {}) {
   let result = { ...data };
 
   // Process dependentRequired
   if (schema.dependentRequired) {
-    result = await processDependentRequired(schema.dependentRequired, path, result, { rootSchema, schema });
+    result = await processDependentRequired(schema.dependentRequired, path, result, { rootSchema, session, schema });
   }
 
   // Process dependentSchemas
   if (schema.dependentSchemas) {
-    result = await processDependentSchemas(schema.dependentSchemas, path, result, { rootSchema });
+    result = await processDependentSchemas(schema.dependentSchemas, path, result, { rootSchema, session });
   }
 
   // Legacy "dependencies" keyword (for backward compatibility)
   if (schema.dependencies) {
-    result = await processLegacyDependencies(schema.dependencies, path, result, { rootSchema, schema });
+    result = await processLegacyDependencies(schema.dependencies, path, result, { rootSchema, session, schema });
   }
 
   return result;
@@ -36,14 +38,8 @@ export default async function processDependencies(schema, path, data, { rootSche
 
 /**
  * Process dependentRequired in a JSON schema.
- *
- * @param {Object} dependentRequired - The dependentRequired object.
- * @param {string} path - The current path in the schema.
- * @param {Object} data - The current data object.
- * @param {Object} options - Additional options.
- * @returns {Promise<Object>} The collected data with required dependencies.
  */
-async function processDependentRequired(dependentRequired, path, data, { rootSchema, schema }) {
+async function processDependentRequired(dependentRequired, path, data, { rootSchema, session, schema }) {
   let result = { ...data };
 
   for (const [property, requiredFields] of Object.entries(dependentRequired)) {
@@ -51,10 +47,12 @@ async function processDependentRequired(dependentRequired, path, data, { rootSch
     if (data[property] !== undefined && data[property]) {
       for (const field of requiredFields) {
         if (result[field] === undefined) {
-          // Prompt for the required field
-          console.log(`Because "${property}" is present, "${field}" is also required.`);
+          session.log(`Because "${property}" is present, "${field}" is also required.`);
 
-          result[field] = await askDependent(field, property, schema, path, result, { rootSchema });
+          const value = await askDependent(field, property, schema, path, result, { rootSchema, session });
+          if (value !== OMIT_VALUE && value !== undefined) {
+            result[field] = value;
+          }
         }
       }
     }
@@ -65,73 +63,56 @@ async function processDependentRequired(dependentRequired, path, data, { rootSch
 
 /**
  * Ask for a field that became required because another property is there.
- *
- * The field is a property of the same object, so it is asked the way a property is: with its
- * description, its type and its checks. A field the schema says nothing about is a text.
- *
- * @param {string} field - The name of the field.
- * @param {string} property - The property it depends on.
- * @param {Object} schema - The schema of the object that holds both.
- * @param {string} path - The current path in the schema.
- * @param {Object} data - The object collected so far.
- * @param {Object} options - Additional options.
- * @param {Object} options.rootSchema - The root schema to resolve $refs.
- * @returns {Promise<any>} The answer.
  */
-async function askDependent(field, property, schema, path, data, { rootSchema }) {
+async function askDependent(field, property, schema, path, data, { rootSchema, session }) {
   const fieldSchema = schema?.properties?.[field] || rootSchema?.properties?.[field];
 
   if (fieldSchema) {
-    const value = await processSchemaProperty(field, fieldSchema, path, [field], data[field], { rootSchema });
-    return value === undefined ? null : value;
+    const value = await processSchemaProperty(field, fieldSchema, path, [field], data[field], { rootSchema, session });
+    if (value === OMIT_VALUE || value === undefined) {
+      return allowsNull(fieldSchema) ? null : OMIT_VALUE;
+    }
+    return value;
   }
 
-  const answer = await fnetPrompt([
-    {
-      type: 'input',
-      name: 'value',  // not the field: a dot in a name is read as a path
-      message: `Enter value for ${field} (required):`,
-      validate: (input) => {
-        if (input === null || input === undefined || input === '') {
-          return `${field} is required because ${property} is present.`;
-        }
-        return true;
+  return await session.ask({
+    path: `${path}${field}`,
+    message: `Enter value for ${field} (required):`,
+    kind: 'input',
+    type: 'input',
+    required: true,
+    secret: false,
+    skippable: false,
+    validate: (input) => {
+      if (input === null || input === undefined || input === '') {
+        return `${field} is required because ${property} is present.`;
       }
-    }
-  ]);
-
-  return answer.value;
+      return true;
+    },
+  });
 }
 
 /**
  * Process dependentSchemas in a JSON schema.
- *
- * @param {Object} dependentSchemas - The dependentSchemas object.
- * @param {string} path - The current path in the schema.
- * @param {Object} data - The current data object.
- * @param {Object} options - Additional options.
- * @param {Object} options.rootSchema - The root schema to resolve $refs.
- * @returns {Promise<Object>} The collected data with schema dependencies.
  */
-async function processDependentSchemas(dependentSchemas, path, data, { rootSchema }) {
+async function processDependentSchemas(dependentSchemas, path, data, { rootSchema, session }) {
   let result = { ...data };
 
   for (const [property, schema] of Object.entries(dependentSchemas)) {
-    // If the property exists in the data and is truthy, apply the dependent schema
     if (data[property] !== undefined && data[property]) {
-      console.log(`Because "${property}" is present, additional properties are required.`);
+      session.log(`Because "${property}" is present, additional properties are required.`);
 
-      // Process the dependent schema
       const dependentData = await collectInputsForSchema(
         schema,
         path,
         schema.required || [],
         result,
-        { rootSchema }
+        { rootSchema, session }
       );
 
-      // Merge the results
-      result = { ...result, ...dependentData };
+      if (dependentData && typeof dependentData === 'object' && !Array.isArray(dependentData)) {
+        result = dependentData;
+      }
     }
   }
 
@@ -140,43 +121,37 @@ async function processDependentSchemas(dependentSchemas, path, data, { rootSchem
 
 /**
  * Process legacy dependencies in a JSON schema.
- *
- * @param {Object} dependencies - The dependencies object.
- * @param {string} path - The current path in the schema.
- * @param {Object} data - The current data object.
- * @param {Object} options - Additional options.
- * @param {Object} options.rootSchema - The root schema to resolve $refs.
- * @returns {Promise<Object>} The collected data with dependencies resolved.
  */
-async function processLegacyDependencies(dependencies, path, data, { rootSchema, schema }) {
+async function processLegacyDependencies(dependencies, path, data, { rootSchema, session, schema }) {
   let result = { ...data };
 
   for (const [property, dependency] of Object.entries(dependencies)) {
-    // If the property exists in the data and is truthy
     if (data[property] !== undefined && data[property]) {
-      // If the dependency is an array, treat it like dependentRequired
       if (Array.isArray(dependency)) {
         for (const field of dependency) {
           if (result[field] === undefined) {
-            console.log(`Because "${property}" is present, "${field}" is also required.`);
+            session.log(`Because "${property}" is present, "${field}" is also required.`);
 
-            result[field] = await askDependent(field, property, schema, path, result, { rootSchema });
+            const value = await askDependent(field, property, schema, path, result, { rootSchema, session });
+            if (value !== OMIT_VALUE && value !== undefined) {
+              result[field] = value;
+            }
           }
         }
-      }
-      // If the dependency is an object, treat it like a dependentSchema
-      else if (typeof dependency === 'object') {
-        console.log(`Because "${property}" is present, additional properties are required.`);
+      } else if (typeof dependency === 'object') {
+        session.log(`Because "${property}" is present, additional properties are required.`);
 
         const dependentData = await collectInputsForSchema(
           dependency,
           path,
           dependency.required || [],
           result,
-          { rootSchema }
+          { rootSchema, session }
         );
 
-        result = { ...result, ...dependentData };
+        if (dependentData && typeof dependentData === 'object' && !Array.isArray(dependentData)) {
+          result = dependentData;
+        }
       }
     }
   }
