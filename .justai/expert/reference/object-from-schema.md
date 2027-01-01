@@ -690,7 +690,8 @@ When a host program (such as an MCP server or an A2A agent built by the Flownet 
 `AsyncLocalStorage` at `globalThis[Symbol.for('fnet.asker')]` whose store provides
 `{ version: 1, ask(questions, options) }`, `@fnet/object-from-schema` routes its questions through
 that store instead of the terminal. It only reads the symbol and never imports `node:async_hooks`,
-so browser builds stay free of Node built-ins.
+so browser builds stay free of Node built-ins. This needs `@fnet/object-from-schema` 0.2.2 or later
+and a host that installs the asker: a Flownet CLI newer than 1.77.1.
 
 - **One form per object:** before walking an object's properties, eligible plain fields of that
   object (texts, numbers, booleans, selects, autocompletes, multiselects) are asked together as
@@ -715,6 +716,14 @@ so browser builds stay free of Node built-ins.
 - **Secrets stay refused:** secret fields (`password`, `invisible`, `subtype: 'password'`) are
   never batched, never carry a `ref` value in `initial`, and keep the host's `PROMPT_NOT_ASKED`
   refusal without leaking the secret value or name.
+
+## Changed in 0.2.2
+
+- Called inside a tool, a resource or a skill of a program built by a Flownet CLI newer than 1.77.1,
+  it asks the client (an agent, or the person behind it) instead of the terminal: one form per object
+  (see "When a host supplies an asker").
+- In a terminal and with piped input nothing changed: the questions, keys and answers are those of
+  0.2.1.
 
 ## Changed in 0.2.1
 
