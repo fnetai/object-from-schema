@@ -41,6 +41,8 @@ queries:
   - "How does if then else of a JSON Schema change the questions?"
   - "Is the title of a property used in the question?"
   - "What is the difference between @fnet/prompt and @fnet/object-from-schema?"
+  - "Can @fnet/object-from-schema ask an MCP client or an A2A agent?"
+  - "How does object-from-schema batch questions behind globalThis[Symbol.for('fnet.asker')]?"
 
   # Noun/keyword phrases
   - "@fnet/object-from-schema"
@@ -681,6 +683,38 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
 | --- | --- | --- |
 | `dependentRequired` reads truthy values rather than property presence | `false`, `0`, or `""` does not trigger dependent fields | kept for compatibility with existing schemas |
 | typing `__skip` in a piped `number` / `numeral` prompt is swallowed by Enquirer's `NumberPrompt` | Enquirer rejects non-numeric keypresses on number prompts | send an empty line (no default) or use `Ctrl+O` in a TTY |
+
+## When a host supplies an asker
+
+When a host program (such as an MCP server or an A2A agent built by the Flownet CLI) installs an
+`AsyncLocalStorage` at `globalThis[Symbol.for('fnet.asker')]` whose store provides
+`{ version: 1, ask(questions, options) }`, `@fnet/object-from-schema` routes its questions through
+that store instead of the terminal. It only reads the symbol and never imports `node:async_hooks`,
+so browser builds stay free of Node built-ins.
+
+- **One form per object:** before walking an object's properties, eligible plain fields of that
+  object (texts, numbers, booleans, selects, autocompletes, multiselects) are asked together as
+  one question list named by their property keys, keeping `title`, `description`, and numeric
+  bounds (`float: false`, `min`, `max`). Nested objects, maps, arrays, `oneOf`/`anyOf`/`allOf`,
+  deferred `if`/`then`/`else` and `allOf` fields, dependency targets, secrets, and dynamic
+  `x-prompt` fields (with `skip`, function `initial`/`choices`, or context-reading
+  `validate`/`result`) stay outside the batch and are asked as the walk reaches them.
+- **Optional fields (`omit: true`):** every call to `store.ask` passes `{ omit: true }` (and
+  `about` when there are waiting notes or an object header). An optional field with no `initial`
+  that the client leaves out is absent from the returned answers (neither `validate` nor `result`
+  runs), so optional booleans, numbers, enums, and lists are omitted from the result object (or
+  set to `null` when the schema allows `null`) instead of receiving `false`, `0`, the first
+  choice, or `[]`.
+- **Context and notes (`about`):** each object batch sends `about` with waiting notes and the
+  object path and title/description (`db: Database`, `e[0]: Entry`; omitted for an untitled root
+  with no notes). `message` and `description` stay those of the schema, and `description` is left
+  out when `message` already uses that same description. Notes left after the last question (such
+  as a `minProperties` warning) are sent to `console.warn` instead of stdout.
+- **Back is disabled:** `__back` is treated as an ordinary literal answer, and terminal key hints
+  (`Shift+Tab`, `Ctrl+O`) are not added to the footer.
+- **Secrets stay refused:** secret fields (`password`, `invisible`, `subtype: 'password'`) are
+  never batched, never carry a `ref` value in `initial`, and keep the host's `PROMPT_NOT_ASKED`
+  refusal without leaking the secret value or name.
 
 ## Changed in 0.2.1
 

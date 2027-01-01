@@ -70,6 +70,7 @@ export default async ({ schema, ref, format = "json" }) => {
       throw err;
     }
   }
+  session.flushNotes?.();
 
   // A schema whose root is an array: the walk keeps the items under an empty key.
   if (schema.type === 'array' && resultObject && typeof resultObject === 'object' && !Array.isArray(resultObject)) {
