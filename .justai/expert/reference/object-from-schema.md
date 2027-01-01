@@ -362,7 +362,7 @@ args:
   items: { type: string }
   x-prompt:
     type: input
-    message: "Enter command line arguments (space-separated):"
+    message: "Arguments (separated by spaces):"
     result: "(r) => r ? r.split(' ') : []"
 
 env:
@@ -370,8 +370,8 @@ env:
   additionalProperties: { type: string }
   x-prompt:
     type: input
-    message: "Enter environment variables (KEY=VALUE format, one per line):"
-    result: "(r) => r ? Object.fromEntries(r.split('\\n').filter(l => l.includes('=')).map(l => { const [k, ...v] = l.split('='); return [k.trim(), v.join('=').trim()]; })) : {}"
+    message: "Environment (KEY=VALUE, separated by spaces):"
+    result: "(r) => Object.fromEntries((r || '').split(' ').filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))"
 ```
 
 ## `oneOf`, `anyOf`, `allOf`
@@ -412,7 +412,10 @@ of its own: every part is walked, and `required` of each part holds for its prop
 
 A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or its
 `title`, or the names of its properties, or its type. A branch need not be an object: one that
-is a text, a number or a boolean is asked as one question.
+is a text, a number or a boolean is asked as one question. One that is an array is asked as
+an array property is, and the array is the value: `{ pay: ['A'] }`.
+
+When the property is optional, `Ctrl+O` at the choice leaves the whole property out.
 
 A branch can be a `$ref`. It is then the schema it points to: that schema's `description` or
 `title` is the label (the `$ref` itself when it has neither), and its properties are what is
@@ -551,7 +554,8 @@ Items must be unique
   `minimum`, `pattern`, `format` and the other checks of a leaf are run on it:
   `ports[0]: Input must be greater than or equal to 1024.`
 - Items that are objects are walked like any object, so each item is a set of questions.
-  Items can also be a `$ref`, `oneOf`, `anyOf` or `allOf`. A `$ref` to one value (a text, a
+  Items can also be a `$ref`, `oneOf`, `anyOf` or `allOf`, or arrays themselves
+  (`Enter the value for list[0][0]:`, result `[['A']]`). A `$ref` to one value (a text, a
   number, a yes or no) is asked as that value.
 - An array given by position (`prefixItems`) asks one question for each place, each of them
   required: `point: { type: array, prefixItems: [{ type: number }, { type: number }] }` gives
@@ -688,6 +692,9 @@ For anyone upgrading from 0.1.27:
   longer expose internal retry numbers in messages.
 - **`x-prompt.styles` (`fnetai/object-from-schema#13`):** color/modifier names and dot-chains now
   work (including `data/test-prompt-types.yaml`); unknown or invalid styles throw a clear `Error`.
+- **Arrays inside a choice or an array:** an array chosen in `oneOf` / `anyOf`, or reached by a
+  `$ref` in `items`, is the value itself (`{ pay: ['A'] }`); it came back as
+  `{ pay: { pay: ['A'] } }`. An array of arrays is asked; it stopped with a `TypeError`.
 - **Non-cloneable values in `ref`** (such as functions) are left as-is instead of throwing.
 - **`frun test`** runs `fnode build` and `bun test`.
 

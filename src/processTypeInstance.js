@@ -2,7 +2,7 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import collectInputsForSchema from "./collectInputsForSchema";
 import getPromptType from "./getPromptType";
-import processArrayItems from "./processArrayItems";
+import processSchemaProperty from './processSchemaProperty';
 import resolveRef from "./resolveRef";
 import { OMIT_VALUE } from './ask';
 import { allowsNull, isSecretPrompt } from './xPrompt';
@@ -30,8 +30,10 @@ export default async ({ path, node, rootSchema, session }) => {
     return await collectInputsForSchema(node, objectPath, nextRequiredFields, existingValue || {}, { rootSchema, session });
   }
 
-  if (node.type === 'array' && node.items) {
-    return await processArrayItems(node.items, label, { rootSchema, session, arraySchema: node });
+  // A chosen array is asked as an array property is. It was chosen, so its first item is asked
+  // at once, without "Add an item to ...?".
+  if (node.type === 'array') {
+    return await processSchemaProperty(label, node, '', [label], undefined, { rootSchema, session });
   }
 
   if (node.oneOf) {

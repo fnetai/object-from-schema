@@ -38,7 +38,7 @@ function runFuzz(envExtra = {}) {
       }
       if (k < 0.68) return obj(r, d - 1);
       if (k < 0.82) return { type: 'array', items: gen(r, d - 1), ...(r() < 0.3 ? { minItems: 1 } : {}), maxItems: 3, ...(r() < 0.3 ? { uniqueItems: true } : {}) };
-      if (k < 0.90) return { oneOf: [obj(r, d - 1), { type: 'string' }] };
+      if (k < 0.90) return { oneOf: [obj(r, d - 1), { type: 'string' }, { type: 'array', items: gen(r, d - 1), maxItems: 3 }] };
       if (k < 0.95) return { anyOf: [obj(r, d - 1), obj(r, d - 1)] };
       return { type: 'object', additionalProperties: { type: 'string' } };
     }

@@ -2,6 +2,7 @@ import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
 import collectInputsForSchema from "./collectInputsForSchema";
 import getPromptType from "./getPromptType";
+import processSchemaProperty from './processSchemaProperty';
 import resolveRef from "./resolveRef";
 import { validateArray } from './validators';
 import { memberOfEnum } from './choiceValue';
@@ -126,6 +127,8 @@ export default async function processArrayItems(
 
     if (['string', 'number', 'integer', 'boolean'].includes(target.type) && !target.properties) {
       itemsSchema = target;
+    } else if (target.type === 'array') {
+      itemsSchema = target;
     }
   }
 
@@ -197,6 +200,9 @@ export default async function processArrayItems(
           const collectedSubSchema = await collectInputsForSchema(subSchema, itemObjectPath, subSchema.required || [], {}, { rootSchema, session });
           Object.assign(processedItem, collectedSubSchema);
         }
+      } else if (itemsSchema.type === 'array') {
+        // An item that is an array: asked as an array property is, and it is the item itself
+        processedItem = await processSchemaProperty(itemPath, itemsSchema, '', [itemPath], undefined, { rootSchema, session });
       } else if (itemsSchema.type === 'object') {
         processedItem = await collectInputsForSchema(itemsSchema, itemObjectPath, itemsSchema.required || [], {}, { rootSchema, session });
       } else {

@@ -1,6 +1,8 @@
 import collectInputsForSchema from "./collectInputsForSchema";
+import processSchemaProperty from './processSchemaProperty';
 import processTypeInstance from './processTypeInstance';
 import resolveBranches from './resolveBranches';
+import { OMIT_VALUE } from './ask';
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
@@ -11,7 +13,7 @@ import resolveBranches from './resolveBranches';
  * @param {Object} options - Additional options.
  * @returns {Promise<Object>} The collected input for the selected option.
  */
-export default async function processOneOf(node, path, refObject, { rootSchema, session, type_selection } = {}) {
+export default async function processOneOf(node, path, refObject, { rootSchema, session, type_selection, skippable = false } = {}) {
   // A branch that is a $ref is asked as the schema it points to
   const branches = await resolveBranches(node.oneOf, rootSchema);
 
@@ -37,11 +39,15 @@ export default async function processOneOf(node, path, refObject, { rootSchema, 
     kind: 'select',
     schema: node,
     type: 'select',
-    required: true,
+    required: !skippable,
     secret: false,
-    skippable: false,
+    skippable,
     choices,
   });
+
+  if (selectedOption === OMIT_VALUE) {
+    return OMIT_VALUE;
+  }
 
   const selectedChoice = choices.find((choice) => choice.value === selectedOption || choice.name === selectedOption);
 
@@ -56,6 +62,11 @@ export default async function processOneOf(node, path, refObject, { rootSchema, 
   }
   else if (['string', 'number', 'integer', 'boolean'].includes(selectedNode.type) && !selectedNode.properties) {
     return await processTypeInstance({ path: label, node: selectedNode, rootSchema, session });
+  }
+  else if (label && selectedNode.type === 'array') {
+    // The array is the value of the property, not a property of its own
+    const existing = Array.isArray(refObject) ? refObject : undefined;
+    return await processSchemaProperty(label, selectedNode, '', [label], existing, { rootSchema, session });
   }
   else {
     const nextRequiredFields = selectedNode.required || [];

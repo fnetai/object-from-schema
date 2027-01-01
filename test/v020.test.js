@@ -631,7 +631,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(run.transcript.join('\n')).toContain('Invalid x-prompt style "notacolor" for "primary" at bad: unknown style "notacolor".');
   });
 
-  test('review #1: single-question result preserves ref on Enter (real fservice manifest), hides env values, and Ctrl+O clears', () => {
+  test('single-question result preserves ref on Enter (real fservice manifest), hides env values, and Ctrl+O clears', () => {
     const fserviceSchema = {
       type: 'object',
       required: ['name', 'binary'],
@@ -723,7 +723,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(cleared.result).toEqual({});
   });
 
-  test('review #2: Shift+Tab back restores raw typed string before result (and never for secrets)', () => {
+  test('Shift+Tab back restores raw typed string before result (and never for secrets)', () => {
     const schema = {
       type: 'object',
       properties: {
@@ -786,7 +786,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     `);
   });
 
-  test('review #3, #5, #8: back inside $ref object array prints no false ref error, no red cross, and uses dotted path list[0].a', () => {
+  test('back inside $ref object array prints no false ref error, no red cross, and uses dotted path list[0].a', () => {
     const schema = {
       type: 'object',
       $defs: {
@@ -824,7 +824,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(transcript).toContain('↩');
   });
 
-  test('review #4: non-cloneable value in ref (function) does not throw DataCloneError', () => {
+  test('non-cloneable value in ref (function) does not throw DataCloneError', () => {
     runWithWorkspaceDeps(`
       import objectFromSchema from './.workspace/bun/dist/default/esm/index.js';
       import { cloneRef } from './src/xPrompt.js';
@@ -849,7 +849,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     `);
   });
 
-  test('review #6: summarizeExisting shows only count for secret array items', () => {
+  test('summarizeExisting shows only count for secret array items', () => {
     const schema = {
       type: 'object',
       properties: {
@@ -874,7 +874,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(transcript).not.toContain('top-secret-beta');
   });
 
-  test('re-review #1: oneOf/anyOf branches and processTypeInstance preserve dotted paths and full primitive messages', () => {
+  test('oneOf/anyOf branches and processTypeInstance preserve dotted paths and full primitive messages', () => {
     // Property o with oneOf: [object{a}] -> o.a (not oa)
     const rOneOfProp = runScriptedCase({
       schema: {
@@ -969,7 +969,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(rPlain.result).toEqual({ list: ['hello'] });
   });
 
-  test('re-review #1: nested array inside oneOf branch keeps parent prefix in processTypeInstance', () => {
+  test('nested array inside oneOf branch keeps parent prefix in processTypeInstance', () => {
     const run = runScriptedCase({
       schema: {
         type: 'object',
@@ -996,7 +996,7 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(run.result).toEqual({ list: [['deep']] });
   });
 
-  test('re-review #2: uniqueItems retry key is never shown in message (l[1].a, not l[1]#1.a)', () => {
+  test('uniqueItems retry key is never shown in message (l[1].a, not l[1]#1.a)', () => {
     const schema = {
       type: 'object',
       properties: {
@@ -1028,6 +1028,73 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     const transcript = run.transcript.join('\n');
     expect(transcript).not.toContain('#1');
     expect(transcript).toContain('l[1].a');
+  });
+
+  test('an array chosen in oneOf / anyOf, behind a $ref, or inside an array is the value itself', () => {
+    const texts = { type: 'array', title: 'Texts', items: { type: 'string' } };
+    const wrap = (pay) => ({ type: 'object', properties: { pay }, required: ['pay'], $defs: { texts } });
+    const inList = [
+      { wait: 'Enter the value for pay[0][0]:', send: 'A\r' },
+      { wait: 'Do you want to add another item to pay[0]?', send: 'n' },
+      { wait: 'Do you want to add another item to pay?', send: 'n' },
+    ];
+    const cases = [
+      [wrap({ oneOf: [texts, { type: 'string' }] }), [
+        { wait: 'Choose the option for pay:', send: '\r' },
+        { wait: 'Enter the value for pay[0]:', send: 'A\r' },
+        { wait: 'Do you want to add another item to pay?', send: 'n' },
+      ], ['A']],
+      [wrap({ anyOf: [texts, { type: 'object', properties: { b: { type: 'string' } } }] }), [
+        { wait: 'Choose the options for pay:', send: ' \r' },
+        { wait: 'Enter the value for pay[0]:', send: 'A\r' },
+        { wait: 'Do you want to add another item to pay?', send: 'n' },
+      ], ['A']],
+      [wrap({ type: 'array', items: { $ref: '#/$defs/texts' } }), inList, [['A']]],
+      [wrap({ type: 'array', items: { type: 'array', items: { type: 'string' } } }), inList, [['A']]],
+      [wrap({ type: 'array', items: { oneOf: [texts] } }), [
+        { wait: 'Choose the option for pay[0]:', send: '\r' }, ...inList,
+      ], [['A']]],
+    ];
+    for (const [schema, steps, pay] of cases) {
+      const run = runScriptedCase({ schema, steps });
+      expect(run.status).toBe(0);
+      expect(run.result).toEqual({ pay });
+    }
+  }, 30_000);
+
+  test('an array chosen in oneOf keeps the items that ref holds', () => {
+    const run = runScriptedCase({
+      schema: { type: 'object', properties: { pay: { oneOf: [{ type: 'array', items: { type: 'string' } }] } } },
+      ref: { pay: ['x', 'y'] },
+      steps: [
+        { wait: 'Choose the option for pay:', send: '\r' },
+        { wait: 'Do you want to add another item to pay?', send: 'n' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ pay: ['x', 'y'] });
+  });
+
+  test('Ctrl+O leaves out an optional oneOf / anyOf property, and a required one stays', () => {
+    const card = { type: 'object', title: 'Card', properties: { n: { type: 'string' } }, required: ['n'] };
+    for (const word of ['oneOf', 'anyOf']) {
+      const wait = word === 'oneOf' ? 'Choose the option for pay:' : 'Choose the options for pay:';
+      const run = runScriptedCase({
+        schema: { type: 'object', properties: { pay: { [word]: [card] } } },
+        ref: { pay: { n: '1' } },
+        steps: [{ wait, send: CTRL_O }],
+      });
+      expect(run.status).toBe(0);
+      expect(run.result).toEqual({});
+    }
+    const required = runScriptedCase({
+      schema: { type: 'object', properties: { pay: { oneOf: [card] } }, required: ['pay'] },
+      steps: [
+        { wait: 'Choose the option for pay:', send: `${CTRL_O}\r` },
+        { wait: 'Enter the value for pay.n:', send: '7\r' },
+      ],
+    });
+    expect(required.result).toEqual({ pay: { n: '7' } });
   });
 
   test('invariant (c) direct: mid-record mismatch truncates stale tail instead of replaying it', () => {
