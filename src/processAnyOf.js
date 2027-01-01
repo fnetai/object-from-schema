@@ -47,13 +47,14 @@ export default async function processAnyOf(schema, path, refObject, { rootSchema
     return {};
   }
 
+  const branchObjectPath = label ? `${label}.` : '';
   let collectedInputs = {};
   for (const selectedIndex of selectedOptions) {
     const selectedChoice = choices.find((choice) => choice.value === selectedIndex || choice.name === selectedIndex);
     if (selectedChoice) {
       const selectedSchema = selectedChoice.schema;
       const nextRequiredFields = selectedSchema.required || [];
-      const collectedInput = await collectInputsForSchema(selectedSchema, path, nextRequiredFields, refObject, { rootSchema, session });
+      const collectedInput = await collectInputsForSchema(selectedSchema, branchObjectPath, nextRequiredFields, refObject, { rootSchema, session });
       Object.assign(collectedInputs, collectedInput);
     }
   }

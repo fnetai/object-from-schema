@@ -873,4 +873,187 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(transcript).not.toContain('top-secret-alpha');
     expect(transcript).not.toContain('top-secret-beta');
   });
+
+  test('re-review #1: oneOf/anyOf branches and processTypeInstance preserve dotted paths and full primitive messages', () => {
+    // Property o with oneOf: [object{a}] -> o.a (not oa)
+    const rOneOfProp = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: {
+          o: {
+            oneOf: [
+              { type: 'object', properties: { a: { type: 'string' } } },
+            ],
+          },
+        },
+      },
+      steps: [
+        { wait: 'Choose the option for o:', send: '\r' },
+        { wait: 'Enter the value for o.a:', send: 'val\r' },
+      ],
+    });
+    expect(rOneOfProp.status).toBe(0);
+    expect(rOneOfProp.result).toEqual({ o: { a: 'val' } });
+
+    // Array list with items.oneOf: [object{a}] -> list[0].a (not a)
+    const rOneOfArr = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: {
+          list: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              oneOf: [
+                { type: 'object', properties: { a: { type: 'string' } } },
+              ],
+            },
+          },
+        },
+      },
+      steps: [
+        { wait: 'Choose the option for list[0]:', send: '\r' },
+        { wait: 'Enter the value for list[0].a:', send: 'v1\r' },
+        { wait: 'Do you want to add another item to list?', send: 'n' },
+      ],
+    });
+    expect(rOneOfArr.status).toBe(0);
+    expect(rOneOfArr.result).toEqual({ list: [{ a: 'v1' }] });
+
+    // Array list with items.anyOf: [object{a}] -> list[0].a (not list[0]a)
+    const rAnyOfArr = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: {
+          list: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              anyOf: [
+                { type: 'object', properties: { a: { type: 'string' } } },
+              ],
+            },
+          },
+        },
+      },
+      steps: [
+        { wait: 'Choose the options for list[0]:', send: ' \r' },
+        { wait: 'Enter the value for list[0].a:', send: 'v2\r' },
+        { wait: 'Do you want to add another item to list?', send: 'n' },
+      ],
+    });
+    expect(rAnyOfArr.status).toBe(0);
+    expect(rAnyOfArr.result).toEqual({ list: [{ a: 'v2' }] });
+
+    // Plain value in items.oneOf reads "Enter the value for list[0]:" (not bare "list[0]")
+    const rPlain = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: {
+          list: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              oneOf: [{ type: 'string' }],
+            },
+          },
+        },
+      },
+      steps: [
+        { wait: 'Choose the option for list[0]:', send: '\r' },
+        { wait: 'Enter the value for list[0]:', send: 'hello\r' },
+        { wait: 'Do you want to add another item to list?', send: 'n' },
+      ],
+    });
+    expect(rPlain.status).toBe(0);
+    expect(rPlain.result).toEqual({ list: ['hello'] });
+  });
+
+  test('re-review #1: nested array inside oneOf branch keeps parent prefix in processTypeInstance', () => {
+    const run = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: {
+          list: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              oneOf: [
+                { type: 'array', minItems: 1, items: { type: 'string' } },
+              ],
+            },
+          },
+        },
+      },
+      steps: [
+        { wait: 'Choose the option for list[0]:', send: '\r' },
+        { wait: 'Enter the value for list[0][0]:', send: 'deep\r' },
+        { wait: 'Do you want to add another item to list[0]?', send: 'n' },
+        { wait: 'Do you want to add another item to list?', send: 'n' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ list: [['deep']] });
+  });
+
+  test('re-review #2: uniqueItems retry key is never shown in message (l[1].a, not l[1]#1.a)', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        l: {
+          type: 'array',
+          minItems: 2,
+          uniqueItems: true,
+          items: {
+            type: 'object',
+            properties: {
+              a: { type: 'string' },
+            },
+          },
+        },
+      },
+    };
+    const run = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for l[0].a:', send: 'dup\r' },
+        { wait: 'Enter the value for l[1].a:', send: 'dup\r' },
+        { wait: 'Do you want to enter a different value for l?', send: 'y' },
+        { wait: 'Enter the value for l[1].a:', send: 'uniq\r' },
+        { wait: 'Do you want to add another item to l?', send: 'n' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ l: [{ a: 'dup' }, { a: 'uniq' }] });
+    const transcript = run.transcript.join('\n');
+    expect(transcript).not.toContain('#1');
+    expect(transcript).toContain('l[1].a');
+  });
+
+  test('invariant (c) direct: mid-record mismatch truncates stale tail instead of replaying it', () => {
+    runWithWorkspaceDeps(`
+      import { createSession } from './src/ask.js';
+      let step = 0;
+      const s = createSession({
+        asker: async () => {
+          step++;
+          if (step === 1) return { action: 'answer', value: 'A' };
+          if (step === 2) return { action: 'answer', value: 'A-detail' };
+          if (step === 3) return { action: 'answer', value: 'stale-done' };
+          if (step === 4) return { action: 'answer', value: 'B-detail' };
+          return { action: 'answer', value: 'fresh-done' };
+        },
+      });
+      await s.ask({ path: 'mode', kind: 'select' });
+      await s.ask({ path: 'aDetail', kind: 'input' });
+      await s.ask({ path: 'done', kind: 'input' });
+      s.beginWalk();
+      const m = await s.ask({ path: 'mode', kind: 'select' });
+      const b = await s.ask({ path: 'bDetail', kind: 'input' });
+      const d = await s.ask({ path: 'done', kind: 'input' });
+      if (m !== 'A' || b !== 'B-detail' || d !== 'fresh-done') {
+        throw new Error('stale tail leaked: ' + JSON.stringify({ m, b, d, step }));
+      }
+    `);
+  });
 });

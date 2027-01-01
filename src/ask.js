@@ -330,16 +330,29 @@ export function createSession({ asker = terminalAsker } = {}) {
   const record = [];
   const stashed = new Map();
   const stashedRaw = new Map();
+  const scopeStack = [];
   let cursor = 0;
 
   const isReplaying = () => cursor < record.length;
+  const scopedKey = (p) => (scopeStack.length > 0 ? `${scopeStack.join('|')}|${p}` : p);
 
   return {
     beginWalk() {
       cursor = 0;
+      scopeStack.length = 0;
     },
 
     isReplaying,
+
+    async withScope(tag, fn) {
+      if (!tag) return await fn();
+      scopeStack.push(String(tag));
+      try {
+        return await fn();
+      } finally {
+        scopeStack.pop();
+      }
+    },
 
     log(...args) {
       if (!isReplaying()) {
@@ -349,13 +362,14 @@ export function createSession({ asker = terminalAsker } = {}) {
 
     async ask(q) {
       const path = String(q.path ?? '');
+      const recordPath = scopedKey(path);
       const kind = String(q.kind ?? q.type ?? 'input');
-      const stashKey = `${path}\0${kind}`;
+      const stashKey = `${recordPath}\0${kind}`;
 
       while (true) {
         if (cursor < record.length) {
           const entry = record[cursor];
-          if (entry.path === path && entry.kind === kind) {
+          if (entry.path === recordPath && entry.kind === kind) {
             cursor++;
             return entry.value;
           }
@@ -406,7 +420,7 @@ export function createSession({ asker = terminalAsker } = {}) {
         }
 
         if (res?.action === 'skip') {
-          record.push({ path, kind, value: OMIT_VALUE, raw: undefined, secret: isSecret });
+          record.push({ path: recordPath, kind, value: OMIT_VALUE, raw: undefined, secret: isSecret });
           stashed.delete(stashKey);
           stashedRaw.delete(stashKey);
           cursor++;
@@ -415,7 +429,7 @@ export function createSession({ asker = terminalAsker } = {}) {
 
         const value = res?.value;
         const raw = res?.raw;
-        record.push({ path, kind, value, raw, secret: isSecret });
+        record.push({ path: recordPath, kind, value, raw, secret: isSecret });
         stashed.delete(stashKey);
         stashedRaw.delete(stashKey);
         cursor++;

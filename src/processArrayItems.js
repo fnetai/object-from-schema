@@ -172,81 +172,88 @@ export default async function processArrayItems(
   let retryCount = 0;
   while (addMore) {
     const itemPath = `${path}[${index}]`;
-    const askKey = retryCount > 0 ? `${itemPath}#${retryCount}` : itemPath;
-    const itemObjectPath = askKey ? `${askKey}.` : '';
+    const itemObjectPath = itemPath ? `${itemPath}.` : '';
+    const scopeTag = retryCount > 0 ? `${itemPath}#${retryCount}` : '';
 
     let processedItem = {};
+    let shouldRetry = false;
 
-    if (itemsSchema.$ref) {
-      let refSchema;
-      try {
-        refSchema = await resolveRef(itemsSchema.$ref, rootSchema);
-      } catch (error) {
-        console.error(`Error resolving reference ${itemsSchema.$ref}: ${error.message}`);
-        throw error;
+    await session.withScope(scopeTag, async () => {
+      if (itemsSchema.$ref) {
+        let refSchema;
+        try {
+          refSchema = await resolveRef(itemsSchema.$ref, rootSchema);
+        } catch (error) {
+          console.error(`Error resolving reference ${itemsSchema.$ref}: ${error.message}`);
+          throw error;
+        }
+        processedItem = await collectInputsForSchema(refSchema, itemObjectPath, refSchema.required || [], {}, { rootSchema, session });
+      } else if (itemsSchema.oneOf) {
+        processedItem = await processOneOf(itemsSchema, itemPath, {}, { rootSchema, session, type_selection: true });
+      } else if (itemsSchema.anyOf) {
+        processedItem = await processAnyOf(itemsSchema, itemPath, {}, { rootSchema, session });
+      } else if (itemsSchema.allOf) {
+        for (const subSchema of itemsSchema.allOf) {
+          const collectedSubSchema = await collectInputsForSchema(subSchema, itemObjectPath, subSchema.required || [], {}, { rootSchema, session });
+          Object.assign(processedItem, collectedSubSchema);
+        }
+      } else if (itemsSchema.type === 'object') {
+        processedItem = await collectInputsForSchema(itemsSchema, itemObjectPath, itemsSchema.required || [], {}, { rootSchema, session });
+      } else {
+        const promptType = itemsSchema.enum ? 'select' : getPromptType(itemsSchema.type, itemsSchema.subtype);
+        const isSecret = isSecretPrompt(itemsSchema, promptType);
+        const toValue = (answer) => memberOfEnum(itemsSchema.enum, answer);
+        const validateItem = (input) => checkValue(itemsSchema, toValue(input), itemPath, { rootSchema });
+
+        const choices = itemsSchema.enum
+          ? itemsSchema.enum.map((value) => ({
+              name: value.toString(),
+              value,
+              message: value.toString(),
+            }))
+          : undefined;
+
+        const answer = await session.ask({
+          path: itemPath,
+          title: itemsSchema.title,
+          description: itemsSchema.description,
+          message: `Enter the value for ${itemPath}:`,
+          kind: promptType,
+          schema: itemsSchema,
+          type: promptType,
+          required: true,
+          secret: isSecret,
+          skippable: false,
+          choices,
+          validate: validateItem,
+          toValue,
+        });
+        processedItem = answer;
       }
-      processedItem = await collectInputsForSchema(refSchema, itemObjectPath, refSchema.required || [], {}, { rootSchema, session });
-    } else if (itemsSchema.oneOf) {
-      processedItem = await processOneOf(itemsSchema, askKey, {}, { rootSchema, session, type_selection: true });
-    } else if (itemsSchema.anyOf) {
-      processedItem = await processAnyOf(itemsSchema, askKey, {}, { rootSchema, session });
-    } else if (itemsSchema.allOf) {
-      for (const subSchema of itemsSchema.allOf) {
-        const collectedSubSchema = await collectInputsForSchema(subSchema, itemObjectPath, subSchema.required || [], {}, { rootSchema, session });
-        Object.assign(processedItem, collectedSubSchema);
+
+      // Check for uniqueness if required
+      if (uniqueItems && arrayItems.some((item) => JSON.stringify(item) === JSON.stringify(processedItem))) {
+        session.log('Warning: This item is already in the array. Items must be unique.');
+        const tryAgain = await session.ask({
+          path: `${itemPath}[retry]`,
+          message: `Do you want to enter a different value for ${label}?`,
+          kind: 'confirm',
+          type: 'confirm',
+          required: false,
+          secret: false,
+          skippable: false,
+          initial: true,
+        });
+
+        if (tryAgain && tryAgain !== OMIT_VALUE) {
+          shouldRetry = true;
+        }
       }
-    } else if (itemsSchema.type === 'object') {
-      processedItem = await collectInputsForSchema(itemsSchema, itemObjectPath, itemsSchema.required || [], {}, { rootSchema, session });
-    } else {
-      const promptType = itemsSchema.enum ? 'select' : getPromptType(itemsSchema.type, itemsSchema.subtype);
-      const isSecret = isSecretPrompt(itemsSchema, promptType);
-      const toValue = (answer) => memberOfEnum(itemsSchema.enum, answer);
-      const validateItem = (input) => checkValue(itemsSchema, toValue(input), itemPath, { rootSchema });
+    });
 
-      const choices = itemsSchema.enum
-        ? itemsSchema.enum.map((value) => ({
-            name: value.toString(),
-            value,
-            message: value.toString(),
-          }))
-        : undefined;
-
-      const answer = await session.ask({
-        path: askKey,
-        title: itemsSchema.title,
-        description: itemsSchema.description,
-        message: `Enter the value for ${itemPath}:`,
-        kind: promptType,
-        schema: itemsSchema,
-        type: promptType,
-        required: true,
-        secret: isSecret,
-        skippable: false,
-        choices,
-        validate: validateItem,
-        toValue,
-      });
-      processedItem = answer;
-    }
-
-    // Check for uniqueness if required
-    if (uniqueItems && arrayItems.some((item) => JSON.stringify(item) === JSON.stringify(processedItem))) {
-      session.log('Warning: This item is already in the array. Items must be unique.');
-      const tryAgain = await session.ask({
-        path: `${askKey}[retry]`,
-        message: `Do you want to enter a different value for ${label}?`,
-        kind: 'confirm',
-        type: 'confirm',
-        required: false,
-        secret: false,
-        skippable: false,
-        initial: true,
-      });
-
-      if (tryAgain && tryAgain !== OMIT_VALUE) {
-        retryCount++;
-        continue;
-      }
+    if (shouldRetry) {
+      retryCount++;
+      continue;
     }
 
     retryCount = 0;

@@ -11,7 +11,8 @@ import { allowsNull, isSecretPrompt } from './xPrompt';
  * Process a single schema instance (e.g. a selected `oneOf` branch).
  */
 export default async ({ path, node, rootSchema, session }) => {
-  const fullPath = '';
+  const label = path ? path.replace(/\.$/, '') : '';
+  const objectPath = label ? `${label}.` : '';
   const isRequired = false;
   const defaultValue = node.default;
   const hasDefault = defaultValue !== undefined;
@@ -26,25 +27,25 @@ export default async ({ path, node, rootSchema, session }) => {
 
   if (node.type === 'object') {
     const nextRequiredFields = node.required || [];
-    return await collectInputsForSchema(node, '', nextRequiredFields, existingValue || {}, { rootSchema, session });
+    return await collectInputsForSchema(node, objectPath, nextRequiredFields, existingValue || {}, { rootSchema, session });
   }
 
   if (node.type === 'array' && node.items) {
-    return await processArrayItems(node.items, fullPath, { rootSchema, session, arraySchema: node });
+    return await processArrayItems(node.items, label, { rootSchema, session, arraySchema: node });
   }
 
   if (node.oneOf) {
-    return await processOneOf(node, fullPath, existingValue || {}, { rootSchema, session });
+    return await processOneOf(node, label, existingValue || {}, { rootSchema, session });
   }
 
   if (node.anyOf) {
-    return await processAnyOf(node, fullPath, existingValue || {}, { rootSchema, session });
+    return await processAnyOf(node, label, existingValue || {}, { rootSchema, session });
   }
 
   if (node.allOf) {
     let combinedResult = {};
     for (const subSchema of node.allOf) {
-      const collectedSubSchema = await collectInputsForSchema(subSchema, `${fullPath}.`, subSchema.required || [], existingValue || {}, { rootSchema, session });
+      const collectedSubSchema = await collectInputsForSchema(subSchema, objectPath, subSchema.required || [], existingValue || {}, { rootSchema, session });
       Object.assign(combinedResult, collectedSubSchema);
     }
     return combinedResult;
@@ -54,10 +55,10 @@ export default async ({ path, node, rootSchema, session }) => {
   const isSecret = isSecretPrompt(node, promptType);
 
   const answer = await session.ask({
-    path: `${path}[value]`,
+    path: label ? `${label}[value]` : '[value]',
     title: node.title,
     description: node.description,
-    message: `${path}`,
+    message: node.description || node.title || (label ? `Enter the value for ${label}:` : 'Enter the value:'),
     kind: promptType,
     schema: node,
     type: promptType,

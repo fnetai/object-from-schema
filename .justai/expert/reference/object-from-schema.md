@@ -28,6 +28,9 @@ queries:
   - "What is x-prompt in a JSON Schema?"
   - "How do I change the question of one property of a schema?"
   - "How do I edit an existing object with object-from-schema?"
+  - "How do I go back to the question before in object-from-schema?"
+  - "How do I leave an optional question out?"
+  - "Why is an optional field missing from the result?"
   - "Can object-from-schema write YAML with comments?"
   - "Which JSON Schema keywords does object-from-schema support?"
   - "Does object-from-schema support JSON Schema 2020-12?"
@@ -255,11 +258,34 @@ question stays open.
 | `enum` | the answer is one of the values |
 | `not` | the answer does not fit the schema written there: `not: { enum: [admin, root] }` refuses `admin` with `Value must not be one of: admin, root.` It is read for the keywords of this table |
 
-**Leaving a question out.** A question that is not required may be left empty: enter alone
-gives `null` for that property, for a text and for a number, also when the property has a
-`format` or a `pattern`. Such a question also shows `Type "__skip" to skip this prompt.`, and
-the word does the same. A required question refuses an empty answer with
-`This field is required.`
+**Leaving a question out.** A question that is not required may be left empty or skipped with
+`Ctrl+O` (in a terminal) or by typing `__skip` (also works in a pipe for text-like prompts). The
+key is **omitted** from the result — and deleted if it was present in `ref` — unless the schema
+itself allows `null` (`type` includes `"null"`, `const: null`, `enum` includes `null`, or
+`nullable: true`), in which case it is written as `null`. A required question refuses an empty
+answer with `This field is required.`
+
+## The keys: go back (`Shift+Tab`), leave out (`Ctrl+O`)
+
+In an interactive terminal, each prompt shows only the keys that apply in its footer:
+
+| Key | Action |
+| --- | --- |
+| `Shift+Tab` | Go back to the previous question (single or multiple steps back). What you typed is offered again when you return — including the raw text typed before `x-prompt.result` — **except** for secret (`password`, `invisible`) questions, which are never stored or offered again. Back and skip render a neutral muted mark (`↩` / `↷`) instead of a red cross. |
+| `Ctrl+O` | Leave an optional question out (omits the key, or clears an existing `ref` value; writes `null` only if the schema allows `null`). `Ctrl+O` is used rather than `Ctrl+X`, which Enquirer binds to `toggleCursor`. |
+
+In a pipe (non-TTY), no key hints are printed in the footer. Word commands work on text-like
+prompts:
+
+- `__skip` leaves an optional question out (intercepted before `validate`, `result`, and coercion).
+  On a required question it is treated as a normal answer and validated. Note: Enquirer's
+  `NumberPrompt` ignores non-numeric characters, so for an optional number without a default send an
+  empty line (or use `Ctrl+O` in a TTY).
+- `__back` goes back on non-secret text prompts (`input`, `text`, `list`). It is **ignored** on
+  secret (`password`, `invisible`) prompts so a password equal to `__back` is accepted literally;
+  use `Shift+Tab` in a TTY to go back from a secret.
+
+Both `Shift+Tab` and `Ctrl+O` work in macOS PTYs and Windows 11 ConPTY.
 
 ## `x-prompt`: the question, written by hand
 
@@ -316,13 +342,37 @@ skills:
 | `type` | the prompt type: `input`, `password`, `confirm`, `toggle`, `select`, `text` … |
 | `choices` | the list of a `select` or `multiselect`; texts, or objects with `name` (what is shown) and `value` (what the result holds) |
 | `validate` | a function as a text; it takes the place of the checks made from the schema |
+| `result` | a function (or function as a text) that transforms the typed answer once before storing it |
+| `styles` | an object mapping Enquirer style slots to color/modifier names or dot-chains (`cyan`, `bold.blue`, `dim`, `bgRed.white`, `noop`, etc.), functions, or boolean `enabled`/`visible`; unknown or invalid names throw a clear `Error` |
 | `initial` | the default; `ref` and `default` of the schema are used when it is not given |
 | any other key | passed on to the question (`hint`, `prefix`, `footer`, `enabled`, `disabled` …) |
 
-For an array, `x-prompt` is read only as `type: multiselect` with `choices`: the array is then
-one question, and the answer is the list of the chosen values. Another type on an array
-(`input` or `list`, for one) is not used; the array is asked item by item. On an object,
-`x-prompt` is not read at all (`fnetai/object-from-schema#7`).
+An array or object with `x-prompt` is asked as **one question** in these cases:
+
+- On an **array**: `type: list`, `type: multiselect` (with `choices`, `items.enum`, or
+  `items.items.enum`), or any `x-prompt` that sets both `type` and `result`.
+- On an **object / map**: any `x-prompt` that sets both `type` and `result` (including `input`,
+  with no special case for `additionalProperties`).
+
+`type: input` without `result` still asks item by item (array) or entry by entry (object).
+
+```yaml
+args:
+  type: array
+  items: { type: string }
+  x-prompt:
+    type: input
+    message: "Enter command line arguments (space-separated):"
+    result: "(r) => r ? r.split(' ') : []"
+
+env:
+  type: object
+  additionalProperties: { type: string }
+  x-prompt:
+    type: input
+    message: "Enter environment variables (KEY=VALUE format, one per line):"
+    result: "(r) => r ? Object.fromEntries(r.split('\\n').filter(l => l.includes('=')).map(l => { const [k, ...v] = l.split('='); return [k.trim(), v.join('=').trim()]; })) : {}"
+```
 
 ## `oneOf`, `anyOf`, `allOf`
 
@@ -434,7 +484,7 @@ else:
 ✔ Enter the value for country: · NL
 ✔ Enter the value for postcode: (required) · 1011AB
 ✔ Enter the value for zip: ·
-{ country: 'NL', postcode: '1011AB', zip: null }
+{ country: 'NL', postcode: '1011AB' }
 ```
 
 With `US` it is `zip` that is required and asked first. To ask a property only in one case,
@@ -471,7 +521,14 @@ Because "creditCard" is present, "cardNumber" is also required.
 
 ## Arrays
 
-An array is asked item by item:
+An array is asked item by item (unless it has a single-question `x-prompt` above):
+
+- If an optional array (no `minItems > 0`) is empty or absent in `ref`, the node asks
+  `Add an item to <label>? (y/N)` first; declining omits the field (or returns `[]` when `ref` had
+  an empty array or when the schema's root is an array).
+- If an array already has items in `ref`, those items are preserved; the node prints a summary
+  (`tags already has 2 item(s): a, b`, or item count only when the items are secret) and asks
+  `Do you want to add another item to <label>? (y/N)`.
 
 ```text
 tags: Tags (between 1-5 unique tags)
@@ -554,14 +611,27 @@ the node follows as deep as the answers go.
 
 ## Existing data: `ref`
 
-`ref` turns the node from a form to fill into a form to edit. Every value in it is the default
-of its question and is shown as `[Current: …]`; enter keeps it.
+`ref` turns the node from a form to fill into a form to edit. Every scalar value in it is the
+default of its question and is shown as `[Current: …]`; enter keeps it. Secret fields
+(`password`, `invisible`) never echo `[Current: …]`.
 
 ```text
 fnet-object-from-schema --schema ./data/test-1.yaml --ref ./data/ref-user.yaml
 ✔ Your full name [Current: John Doe] · John Doe
 ✔ Your age [Current: 30] · 30
 ```
+
+- **Optional fields:** pressing `Ctrl+O` (or typing `__skip` on text-like prompts) clears an
+  existing optional field and deletes it from the result (or sets it to `null` if the schema allows
+  `null`).
+- **Arrays:** existing items in `ref` are kept rather than overwritten at item `0`. The node prints
+  how many items exist (and previews non-secret primitives; secret items show count only) and asks
+  `Do you want to add another item to <label>? (y/N)`.
+- **Single-question `result` fields with an existing array/object:** a single-line prompt cannot
+  pre-fill the existing structure, so the prompt shows a safe summary — `[Enter keeps: 2 items]`
+  for arrays, or key names only (`[Enter keeps: API_TOKEN, MODE]`) for objects, never values (and
+  hidden for secrets). Pressing Enter on an empty line keeps the existing value untouched without
+  running `result`; pressing `Ctrl+O` clears it.
 
 This is how `fnode input dev` works the second time: the file it wrote is the `ref` of the next
 run.
@@ -599,56 +669,27 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
 
 ## Changed in 0.2.0
 
-- **Single inner door (`src/ask.js`):** every prompt in `src/` now goes through a per-call
-  `createSession()` and `src/ask.js` is the only file importing `@fnet/prompt`. `src/promptManager.js`
-  and unused `handleValidationError` in `src/errorHandler.js` are removed.
-- **Navigation and replay:**
-  - `Shift+Tab` goes back (single or multi-step); `Ctrl+O` skips an optional field (chosen over
-    `Ctrl+X`, which Enquirer binds to `toggleCursor`). Both were verified in macOS PTY and Windows 11
-    ConPTY. Back and skip render neutral muted marks (`↩` / `↷`) instead of a red cross. Key hints
-    appear in the footer only in a TTY.
-  - Each walk starts from a copy of `ref` made by `cloneRef` (copies plain objects and arrays
-    recursively while leaving functions and other non-plain values untouched, avoiding
-    `DataCloneError`).
-  - Recorded answers store the value after `result`; replay matches `(path, kind)` without
-    re-running `asker`, `validate`, or `result`, and truncates the tail on branch change.
-  - Multi-back restores popped answers as `initial` — and for questions with `result`, restores
-    the raw typed input before `result` (`stashedRaw`) — except for secret (`password`/`invisible`)
-    prompts.
-  - Word commands: `__back` is ignored on secret prompts (only `Shift+Tab` goes back); `__skip`
-    is intercepted before `validate`, `result`, and coercion on optional prompts.
-- **Optional empty fields omitted:** skipped or empty optional fields are omitted from JSON and
-  YAML (and deleted from `ref` when cleared, including inside `allOf`/`if`/dependent branches),
-  unless the schema itself allows `null` (`type` includes `'null'`, `const: null`, `enum` includes
-  `null`, or `nullable: true`).
-- **Arrays and secrets (`fnetai/object-from-schema#4`):**
-  - Existing items in `ref` are preserved instead of overwritten at item 0; the user is asked
-    `"Do you want to add another item to <label>?"`.
-  - Existing-item summaries show only the item count when array items are secret (`password` /
-    `invisible`).
-  - Object items inside arrays use dotted paths (`list[0].a`, `list[0].b`).
-  - Empty/absent optional arrays without `minItems > 0` ask `"Add an item to <label>?"` first
-    (`initial: false`); declining omits the field (or returns `[]` for an existing empty array or
-    optional root array).
-  - Secret prompts (`password`, `invisible`) no longer echo `[Current: ...]`.
-- **Single-question `x-prompt` (`fnetai/object-from-schema#7`):**
-  - On an array: `x-prompt.type === 'list'`, `x-prompt.type === 'multiselect'` (with `choices`,
-    `items.enum`, or `items.items.enum`), or any `x-prompt` with both `type` and `result` is asked
-    as one question.
-  - On an object/map: any `x-prompt` with both `type` and `result` (including `input`) is asked
-    as one question (no special case for `additionalProperties`).
-  - When a single-question `result` field already has an array/object value in `ref`, the prompt
-    shows a safe summary (`[Enter keeps: 2 items]` or key names only for objects, never values;
-    hidden for secrets); pressing Enter on an empty line keeps the existing value without calling
-    `result`, while `Ctrl+O` clears it.
-  - `type: 'input'` without `result` keeps item-by-item / entry-by-entry prompting.
-- **ANSI style resolver (`src/styles.js`, `fnetai/object-from-schema#13`):**
-  - Zero-dependency resolver converting Enquirer/`ansi-colors` names and dot-chains (`"bold.blue"`,
-    `"cyan"`, `"dim"`, `bg*`) into chainable wrapper functions so derived getters like
-    `this.styles.primary.dim` work. Functions and boolean `enabled`/`visible` pass through; unknown
-    or invalid styles throw a single clear `Error`.
-  - `data/test-prompt-types.yaml` now runs to completion (exit 0) instead of crashing.
-- **Local verification command:** `frun test` now runs `fnode build` and `bun test`.
+For anyone upgrading from 0.1.27:
+
+- **Empty optional fields are omitted** instead of written as `null` (and deleted when cleared in
+  `ref`), unless the schema itself allows `null`.
+- **Navigation works:** `Shift+Tab` goes back (restoring what was typed, except for secrets) and
+  `Ctrl+O` skips or clears an optional question. Key hints appear only in a TTY; `__back` is
+  ignored on secrets, and `__skip` runs before validation and `result`.
+- **Arrays preserve `ref` data and ask before starting empty optional arrays:** existing items are
+  kept with `Do you want to add another item to <label>?`, and empty optional arrays ask
+  `Add an item to <label>?` first. Secret item summaries show only the count.
+- **Single-question `x-prompt` (`fnetai/object-from-schema#7`):** `type: list`, `type: multiselect`
+  (with `choices` or `items.enum`), and any `x-prompt` with both `type` and `result` on an array
+  or object/map are asked as one question. Pressing Enter on an empty line keeps an existing
+  array/object in `ref` without calling `result` (shown as `[Enter keeps: …]`).
+- **Labels:** object items in arrays and `oneOf`/`anyOf` branches keep dotted paths (`list[0].a`,
+  `o.a`); plain values inside `oneOf` ask `Enter the value for <path>:`; duplicate-item retries no
+  longer expose internal retry numbers in messages.
+- **`x-prompt.styles` (`fnetai/object-from-schema#13`):** color/modifier names and dot-chains now
+  work (including `data/test-prompt-types.yaml`); unknown or invalid styles throw a clear `Error`.
+- **Non-cloneable values in `ref`** (such as functions) are left as-is instead of throwing.
+- **`frun test`** runs `fnode build` and `bun test`.
 
 ## Mended in 0.1.26
 

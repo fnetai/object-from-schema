@@ -50,14 +50,15 @@ export default async function processOneOf(node, path, refObject, { rootSchema, 
   }
 
   const selectedNode = selectedChoice.node;
+  const branchObjectPath = label ? `${label}.` : '';
   if (type_selection) {
-    return await processTypeInstance({ path, node: selectedNode, rootSchema, session });
+    return await processTypeInstance({ path: label, node: selectedNode, rootSchema, session });
   }
   else if (['string', 'number', 'integer', 'boolean'].includes(selectedNode.type) && !selectedNode.properties) {
-    return await processTypeInstance({ path, node: selectedNode, rootSchema, session });
+    return await processTypeInstance({ path: label, node: selectedNode, rootSchema, session });
   }
   else {
     const nextRequiredFields = selectedNode.required || [];
-    return await collectInputsForSchema(selectedNode, path, nextRequiredFields, refObject, { rootSchema, session });
+    return await collectInputsForSchema(selectedNode, branchObjectPath, nextRequiredFields, refObject, { rootSchema, session });
   }
 }
