@@ -33,9 +33,9 @@ there already is, if any), it asks for each value in a terminal with `@fnet/prom
 the object, as JSON or as YAML with comments. The Flownet CLI uses it for `fnode input` and
 `fnet input`.
 
-The documents describe `@fnet/object-from-schema` 0.1.27, built with the Bun runtime and
-`@fnet/schema` 0.1.2 (local tests run with `bun test test`); the reference says where 0.1.26
-and 0.1.25 differ.
+The documents describe `@fnet/object-from-schema` 0.2.0, built with the Bun runtime and
+`@fnet/schema` 0.1.x (local tests run with `fnode build && bun test`); the reference says where
+0.1.27, 0.1.26, and 0.1.25 differ.
 
 ## Documents
 

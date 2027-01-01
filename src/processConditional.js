@@ -2,6 +2,8 @@ import { check } from '@fnet/schema';
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from "./processSchemaProperty";
 import { buildSafeModel, checkPlainPatterns, warnOnce } from './checkValue';
+import { OMIT_VALUE } from './ask';
+import { allowsNull } from './xPrompt';
 
 export const namesOf = (branch) => branch !== null && typeof branch === 'object'
   ? [...(branch.required || []), ...Object.keys(branch.properties || {})]
@@ -94,7 +96,7 @@ function branchWithBase(schema, branch, { deferred, data }) {
  * @param {Array<string>} [options.requiredFields] - The required fields of the schema.
  * @returns {Promise<Object>} The collected data based on the condition.
  */
-export default async function processConditional(schema, path, data, { rootSchema, deferred = [], requiredFields = [] }) {
+export default async function processConditional(schema, path, data, { rootSchema, session, deferred = [], requiredFields = [] }) {
   // If there's no if/then/else, return the data as is
   if (schema.if === undefined || (!schema.then && !schema.else)) {
     return data;
@@ -108,15 +110,26 @@ export default async function processConditional(schema, path, data, { rootSchem
   if (branch !== null && typeof branch === 'object') {
     const asked = branchWithBase(schema, branch, { deferred, data });
     const branchRequired = [...requiredFields.filter(name => namesOf(branch).includes(name)), ...(branch.required || [])];
-    const branchResult = await collectInputsForSchema(asked, path, branchRequired, data, { rootSchema });
-    result = { ...data, ...branchResult };
+    const branchResult = await collectInputsForSchema(asked, path, branchRequired, data, { rootSchema, session });
+    if (branchResult && typeof branchResult === 'object' && !Array.isArray(branchResult)) {
+      result = branchResult;
+    }
   }
 
   // What the branch did not name is still a property of the schema.
   const left = deferred.filter(name => !namesOf(branch).includes(name));
   for (const name of left) {
-    const value = await processSchemaProperty(name, schema.properties[name], path, requiredFields, result[name], { rootSchema });
-    result[name] = value === undefined ? null : value;
+    const propSchema = schema.properties[name];
+    const value = await processSchemaProperty(name, propSchema, path, requiredFields, result[name], { rootSchema, session });
+    if (value === OMIT_VALUE || value === undefined) {
+      if (allowsNull(propSchema)) {
+        result[name] = null;
+      } else {
+        delete result[name];
+      }
+    } else {
+      result[name] = value;
+    }
   }
 
   return result;

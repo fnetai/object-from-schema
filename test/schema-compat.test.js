@@ -192,7 +192,7 @@ describe('@fnet/schema compatibility and newly enforced rules', () => {
       ],
     });
     expect(rEmpty.status).toBe(0);
-    expect(rEmpty.result).toEqual({ age: null });
+    expect(rEmpty.result).toEqual({});
   }, 30_000);
 
   test('allOf/if supports pattern, not, nested object, and null-admitting condition', () => {

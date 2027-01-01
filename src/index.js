@@ -2,6 +2,8 @@ import fnetYaml from '@fnet/yaml';
 
 import collectInputsForSchema from "./collectInputsForSchema";
 import constructYamlDocument from './constructYamlDocument';
+import { BackSignal, OMIT_VALUE, createSession } from './ask';
+import { cloneRef } from './xPrompt';
 
 /**
  * @typedef {Object} Input
@@ -30,7 +32,7 @@ import constructYamlDocument from './constructYamlDocument';
  * - Support for complex schemas (oneOf, anyOf, allOf, if/then/else, dependencies)
  * - Custom prompt types via x-prompt attribute
  * - Reference resolution (local, remote, file)
- * - Interactive navigation between prompts
+ * - Interactive navigation between prompts (back and skip)
  *
  * @param {Input} args - The options for generating the object.
  * @returns {Promise<Output>} The generated object in the requested format(s).
@@ -52,11 +54,34 @@ export default async ({ schema, ref, format = "json" }) => {
   }
 
   const requiredFields = schema.required || [];
-  let resultObject = await collectInputsForSchema(schema, '', requiredFields, refObject, { rootSchema: schema });
+  const session = createSession();
+  let resultObject;
+
+  while (true) {
+    session.beginWalk();
+    const walkRef = cloneRef(refObject);
+    try {
+      resultObject = await collectInputsForSchema(schema, '', requiredFields, walkRef, { rootSchema: schema, session });
+      break;
+    } catch (err) {
+      if (err instanceof BackSignal) {
+        continue;
+      }
+      throw err;
+    }
+  }
 
   // A schema whose root is an array: the walk keeps the items under an empty key.
-  if (schema.type === 'array' && resultObject && Object.keys(resultObject).length === 1 && Object.hasOwn(resultObject, '')) {
-    resultObject = resultObject[''];
+  if (schema.type === 'array' && resultObject && typeof resultObject === 'object' && !Array.isArray(resultObject)) {
+    const keys = Object.keys(resultObject);
+    if (keys.length === 1 && Object.hasOwn(resultObject, '')) {
+      resultObject = resultObject[''];
+    } else if (keys.length === 0) {
+      resultObject = [];
+    }
+  }
+  if (resultObject === OMIT_VALUE) {
+    resultObject = schema.type === 'array' ? [] : {};
   }
 
   // Convert the resulting object into a YAML document with comments
