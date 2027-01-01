@@ -596,7 +596,6 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
 | --- | --- | --- |
 | `dependentRequired` reads truthy values rather than property presence | `false`, `0`, or `""` does not trigger dependent fields | kept for compatibility with existing schemas |
 | typing `__skip` in a piped `number` / `numeral` prompt is swallowed by Enquirer's `NumberPrompt` | Enquirer rejects non-numeric keypresses on number prompts | send an empty line (no default) or use `Ctrl+O` in a TTY |
-| `Shift+Tab` in Windows ConPTY | not verified on a Windows VM in this release | `__back` word command works on non-secret text prompts |
 
 ## Changed in 0.2.0
 
@@ -605,11 +604,16 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
   and unused `handleValidationError` in `src/errorHandler.js` are removed.
 - **Navigation and replay:**
   - `Shift+Tab` goes back (single or multi-step); `Ctrl+O` skips an optional field (chosen over
-    `Ctrl+X`, which Enquirer binds to `toggleCursor`). Key hints appear in the footer only in a TTY.
-  - Each walk starts from a fresh `structuredClone(ref)`. Recorded answers store the value after
-    `result`; replay matches `(path, kind)` without re-running `asker`, `validate`, or `result`,
-    and truncates the tail on branch change.
-  - Multi-back restores popped answers as `initial`, except for secret (`password`/`invisible`)
+    `Ctrl+X`, which Enquirer binds to `toggleCursor`). Both were verified in macOS PTY and Windows 11
+    ConPTY. Back and skip render neutral muted marks (`↩` / `↷`) instead of a red cross. Key hints
+    appear in the footer only in a TTY.
+  - Each walk starts from a copy of `ref` made by `cloneRef` (copies plain objects and arrays
+    recursively while leaving functions and other non-plain values untouched, avoiding
+    `DataCloneError`).
+  - Recorded answers store the value after `result`; replay matches `(path, kind)` without
+    re-running `asker`, `validate`, or `result`, and truncates the tail on branch change.
+  - Multi-back restores popped answers as `initial` — and for questions with `result`, restores
+    the raw typed input before `result` (`stashedRaw`) — except for secret (`password`/`invisible`)
     prompts.
   - Word commands: `__back` is ignored on secret prompts (only `Shift+Tab` goes back); `__skip`
     is intercepted before `validate`, `result`, and coercion on optional prompts.
@@ -617,9 +621,12 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
   YAML (and deleted from `ref` when cleared, including inside `allOf`/`if`/dependent branches),
   unless the schema itself allows `null` (`type` includes `'null'`, `const: null`, `enum` includes
   `null`, or `nullable: true`).
-- **Arrays (`fnetai/object-from-schema#4`):**
+- **Arrays and secrets (`fnetai/object-from-schema#4`):**
   - Existing items in `ref` are preserved instead of overwritten at item 0; the user is asked
     `"Do you want to add another item to <label>?"`.
+  - Existing-item summaries show only the item count when array items are secret (`password` /
+    `invisible`).
+  - Object items inside arrays use dotted paths (`list[0].a`, `list[0].b`).
   - Empty/absent optional arrays without `minItems > 0` ask `"Add an item to <label>?"` first
     (`initial: false`); declining omits the field (or returns `[]` for an existing empty array or
     optional root array).
@@ -630,6 +637,10 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
     as one question.
   - On an object/map: any `x-prompt` with both `type` and `result` (including `input`) is asked
     as one question (no special case for `additionalProperties`).
+  - When a single-question `result` field already has an array/object value in `ref`, the prompt
+    shows a safe summary (`[Enter keeps: 2 items]` or key names only for objects, never values;
+    hidden for secrets); pressing Enter on an empty line keeps the existing value without calling
+    `result`, while `Ctrl+O` clears it.
   - `type: 'input'` without `result` keeps item-by-item / entry-by-entry prompting.
 - **ANSI style resolver (`src/styles.js`, `fnetai/object-from-schema#13`):**
   - Zero-dependency resolver converting Enquirer/`ansi-colors` names and dot-chains (`"bold.blue"`,
@@ -637,6 +648,7 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
     `this.styles.primary.dim` work. Functions and boolean `enabled`/`visible` pass through; unknown
     or invalid styles throw a single clear `Error`.
   - `data/test-prompt-types.yaml` now runs to completion (exit 0) instead of crashing.
+- **Local verification command:** `frun test` now runs `fnode build` and `bun test`.
 
 ## Mended in 0.1.26
 

@@ -3,6 +3,7 @@ import fnetYaml from '@fnet/yaml';
 import collectInputsForSchema from "./collectInputsForSchema";
 import constructYamlDocument from './constructYamlDocument';
 import { BackSignal, OMIT_VALUE, createSession } from './ask';
+import { cloneRef } from './xPrompt';
 
 /**
  * @typedef {Object} Input
@@ -58,7 +59,7 @@ export default async ({ schema, ref, format = "json" }) => {
 
   while (true) {
     session.beginWalk();
-    const walkRef = structuredClone(refObject);
+    const walkRef = cloneRef(refObject);
     try {
       resultObject = await collectInputsForSchema(schema, '', requiredFields, walkRef, { rootSchema: schema, session });
       break;

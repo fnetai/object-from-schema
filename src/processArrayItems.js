@@ -9,8 +9,11 @@ import checkValue from './checkValue';
 import { OMIT_VALUE } from './ask';
 import { allowsNull, isSecretPrompt } from './xPrompt';
 
-function summarizeExisting(items) {
+function summarizeExisting(items, { secret = false } = {}) {
   const count = items.length;
+  if (secret) {
+    return `${count} item(s)`;
+  }
   const allPrimitive = items.every((item) => item === null || typeof item !== 'object');
   if (!allPrimitive) {
     return `${count} item(s)`;
@@ -130,8 +133,9 @@ export default async function processArrayItems(
   let index = arrayItems.length;
 
   // Preserve existing items from `ref` instead of overwriting them on item 0.
+  const itemsAreSecret = isSecretPrompt(itemsSchema);
   if (arrayItems.length > 0) {
-    session.log(`${label} already has ${summarizeExisting(arrayItems)}.`);
+    session.log(`${label} already has ${summarizeExisting(arrayItems, { secret: itemsAreSecret })}.`);
     if (maxItems !== undefined && arrayItems.length >= maxItems) {
       session.log(`Maximum number of items (${maxItems}) reached.`);
       addMore = false;
@@ -169,28 +173,30 @@ export default async function processArrayItems(
   while (addMore) {
     const itemPath = `${path}[${index}]`;
     const askKey = retryCount > 0 ? `${itemPath}#${retryCount}` : itemPath;
+    const itemObjectPath = askKey ? `${askKey}.` : '';
 
     let processedItem = {};
 
     if (itemsSchema.$ref) {
+      let refSchema;
       try {
-        const refSchema = await resolveRef(itemsSchema.$ref, rootSchema);
-        processedItem = await collectInputsForSchema(refSchema, askKey, refSchema.required || [], {}, { rootSchema, session });
+        refSchema = await resolveRef(itemsSchema.$ref, rootSchema);
       } catch (error) {
         console.error(`Error resolving reference ${itemsSchema.$ref}: ${error.message}`);
         throw error;
       }
+      processedItem = await collectInputsForSchema(refSchema, itemObjectPath, refSchema.required || [], {}, { rootSchema, session });
     } else if (itemsSchema.oneOf) {
       processedItem = await processOneOf(itemsSchema, askKey, {}, { rootSchema, session, type_selection: true });
     } else if (itemsSchema.anyOf) {
       processedItem = await processAnyOf(itemsSchema, askKey, {}, { rootSchema, session });
     } else if (itemsSchema.allOf) {
       for (const subSchema of itemsSchema.allOf) {
-        const collectedSubSchema = await collectInputsForSchema(subSchema, askKey, subSchema.required || [], {}, { rootSchema, session });
+        const collectedSubSchema = await collectInputsForSchema(subSchema, itemObjectPath, subSchema.required || [], {}, { rootSchema, session });
         Object.assign(processedItem, collectedSubSchema);
       }
     } else if (itemsSchema.type === 'object') {
-      processedItem = await collectInputsForSchema(itemsSchema, askKey, itemsSchema.required || [], {}, { rootSchema, session });
+      processedItem = await collectInputsForSchema(itemsSchema, itemObjectPath, itemsSchema.required || [], {}, { rootSchema, session });
     } else {
       const promptType = itemsSchema.enum ? 'select' : getPromptType(itemsSchema.type, itemsSchema.subtype);
       const isSecret = isSecretPrompt(itemsSchema, promptType);

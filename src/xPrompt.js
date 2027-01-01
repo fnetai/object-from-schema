@@ -92,3 +92,55 @@ export function isSecretPrompt(node, promptType) {
   if (xp && typeof xp === 'object' && (xp.type === 'password' || xp.type === 'invisible')) return true;
   return false;
 }
+
+function isPlainObject(value) {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively clone plain objects and arrays while leaving non-plain values
+ * (functions, symbols, class instances, etc.) untouched so `ref` never throws
+ * `DataCloneError`.
+ */
+export function cloneRef(value, seen = new WeakMap()) {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const copy = [];
+    seen.set(value, copy);
+    for (const item of value) {
+      copy.push(cloneRef(item, seen));
+    }
+    return copy;
+  }
+  if (isPlainObject(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const copy = Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+    seen.set(value, copy);
+    for (const [k, v] of Object.entries(value)) {
+      copy[k] = cloneRef(v, seen);
+    }
+    return copy;
+  }
+  return value;
+}
+
+/**
+ * Safe summary for an existing array/object value that a single-line prompt
+ * cannot pre-fill. Shows item count for arrays and key names (never values)
+ * for objects; hides everything for secrets.
+ */
+export function formatUnshownHint(existingValue, isSecret) {
+  if (isSecret || existingValue === undefined || existingValue === null || typeof existingValue !== 'object') {
+    return '';
+  }
+  if (Array.isArray(existingValue)) {
+    if (existingValue.length === 1) return 'Enter keeps: 1 item';
+    return `Enter keeps: ${existingValue.length} items`;
+  }
+  const keys = Object.keys(existingValue);
+  if (keys.length === 0) return 'Enter keeps: empty object';
+  if (keys.length <= 5) return `Enter keeps: ${keys.join(', ')}`;
+  return `Enter keeps: ${keys.slice(0, 5).join(', ')} (+${keys.length - 5} more)`;
+}

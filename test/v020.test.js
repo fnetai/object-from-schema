@@ -630,4 +630,247 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(run.status).not.toBe(0);
     expect(run.transcript.join('\n')).toContain('Invalid x-prompt style "notacolor" for "primary" at bad: unknown style "notacolor".');
   });
+
+  test('review #1: single-question result preserves ref on Enter (real fservice manifest), hides env values, and Ctrl+O clears', () => {
+    const fserviceSchema = {
+      type: 'object',
+      required: ['name', 'binary'],
+      properties: {
+        name: { type: 'string', description: 'Service name', 'x-prompt': { type: 'input', message: 'Enter service name:' } },
+        binary: { type: 'string', description: 'Binary', 'x-prompt': { type: 'select', message: 'Select binary:', choices: ['agent-board', 'worker'] } },
+        description: { type: 'string', description: 'Service description', 'x-prompt': { type: 'input', message: 'Enter service description:' } },
+        args: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Command line arguments',
+          'x-prompt': {
+            type: 'input',
+            message: 'Enter command line arguments (space-separated):',
+            result: '(r) => { throw new Error("result must not run on empty Enter"); }',
+          },
+        },
+        env: {
+          type: 'object',
+          additionalProperties: { type: 'string' },
+          description: 'Environment variables',
+          'x-prompt': {
+            type: 'input',
+            message: 'Enter environment variables (KEY=VALUE format, one per line):',
+            result: '(r) => { throw new Error("result must not run on empty Enter"); }',
+          },
+        },
+        workingDir: { type: 'string', description: 'Working directory', 'x-prompt': { type: 'input', message: 'Enter working directory (optional):' } },
+        autoStart: { type: 'boolean', default: false, 'x-prompt': { type: 'confirm', message: 'Start service on boot?', initial: false } },
+        restartOnFailure: { type: 'boolean', default: true, 'x-prompt': { type: 'confirm', message: 'Restart service on failure?', initial: true } },
+        system: { type: 'boolean', default: true, 'x-prompt': { type: 'confirm', message: 'Register as system service?', initial: true } },
+        user: { type: 'string', description: 'User', 'x-prompt': { type: 'input', message: 'Enter user to run the service as (optional):' } },
+        instances: { type: 'integer', default: 1, minimum: 1, 'x-prompt': { type: 'number', message: 'Enter number of instances to run:', initial: 1 } },
+      },
+    };
+    const manifest = {
+      name: 'board',
+      binary: 'worker',
+      description: 'Agent board',
+      args: ['--port', '7337'],
+      env: { API_TOKEN: 'super-secret-value', MODE: 'prod' },
+      workingDir: '/srv/board',
+      autoStart: false,
+      restartOnFailure: true,
+      system: true,
+      user: 'svc',
+      instances: 2,
+    };
+
+    const kept = runScriptedCase({
+      schema: fserviceSchema,
+      ref: manifest,
+      steps: [
+        { wait: 'Enter service name:', send: '\r' },
+        { wait: 'Select binary:', send: '\r' },
+        { wait: 'Enter service description:', send: '\r' },
+        { wait: 'Enter command line arguments', send: '\r' },
+        { wait: 'Enter environment variables', send: '\r' },
+        { wait: 'Enter working directory (optional):', send: '\r' },
+        { wait: 'Start service on boot?', send: '\r' },
+        { wait: 'Restart service on failure?', send: '\r' },
+        { wait: 'Register as system service?', send: '\r' },
+        { wait: 'Enter user to run the service as (optional):', send: '\r' },
+        { wait: 'Enter number of instances to run:', send: '\r' },
+      ],
+    });
+    expect(kept.status).toBe(0);
+    expect(kept.result).toEqual(manifest);
+    const transcript = kept.transcript.join('\n');
+    expect(transcript).toContain('[Enter keeps: 2 items]');
+    expect(transcript).toContain('[Enter keeps: API_TOKEN, MODE]');
+    expect(transcript).not.toContain('super-secret-value');
+
+    const cleared = runScriptedCase({
+      schema: {
+        type: 'object',
+        properties: {
+          args: fserviceSchema.properties.args,
+          env: fserviceSchema.properties.env,
+        },
+      },
+      ref: { args: ['--port', '1'], env: { A: 'b' } },
+      steps: [
+        { wait: 'Enter command line arguments', send: CTRL_O },
+        { wait: 'Enter environment variables', send: CTRL_O },
+      ],
+    });
+    expect(cleared.status).toBe(0);
+    expect(cleared.result).toEqual({});
+  });
+
+  test('review #2: Shift+Tab back restores raw typed string before result (and never for secrets)', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        args: {
+          type: 'array',
+          items: { type: 'string' },
+          'x-prompt': {
+            type: 'input',
+            message: 'Args:',
+            result: '(r) => r ? r.split(" ") : []',
+          },
+        },
+        name: { type: 'string', description: 'Name' },
+      },
+    };
+    const run = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Args:', send: 'x y\r' },
+        { wait: 'Name', send: SHIFT_TAB },
+        // Raw "x y" is pre-filled, so pressing Enter keeps ["x", "y"]!
+        { wait: 'Args:', send: '\r' },
+        { wait: 'Name', send: 'ok\r' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ args: ['x', 'y'], name: 'ok' });
+
+    // Confirm record holds post-result value while stashedRaw holds raw value (and never for secrets).
+    runWithWorkspaceDeps(`
+      import { createSession, BackSignal } from './src/ask.js';
+      let calls = 0;
+      const seen = [];
+      const s = createSession({
+        asker: async (q) => {
+          calls++;
+          seen.push({ calls, path: q.path, initial: q.initial, stashedRaw: q.stashedRaw });
+          if (calls === 1) return { action: 'answer', value: ['x', 'y'], raw: 'x y' };
+          if (calls === 2) return { action: 'back' };
+          if (calls === 3) return { action: 'answer', value: ['x', 'y'], raw: 'x y' };
+          if (calls === 4) return { action: 'answer', value: 'sec-out', raw: 'sec-in' };
+          if (calls === 5) return { action: 'back' };
+          return { action: 'answer', value: 'done' };
+        },
+      });
+      await s.ask({ path: 'args', kind: 'input', secret: false });
+      try { await s.ask({ path: 'next', kind: 'input', secret: false }); } catch (e) { if (!(e instanceof BackSignal)) throw e; }
+      s.beginWalk();
+      await s.ask({ path: 'args', kind: 'input', secret: false });
+      await s.ask({ path: 'tok', kind: 'password', secret: true });
+      try { await s.ask({ path: 'after', kind: 'input', secret: false }); } catch (e) { if (!(e instanceof BackSignal)) throw e; }
+      s.beginWalk();
+      if (await s.ask({ path: 'args', kind: 'input', secret: false }) === undefined) throw new Error('lost args');
+      await s.ask({ path: 'tok', kind: 'password', secret: true });
+      const third = seen.find((e) => e.calls === 3);
+      if (third.stashedRaw !== 'x y') throw new Error('expected raw x y, got ' + third.stashedRaw);
+      if (JSON.stringify(third.initial) !== JSON.stringify(['x', 'y'])) throw new Error('expected post-result initial');
+      const secAgain = seen.find((e) => e.calls === 6);
+      if (secAgain.stashedRaw !== undefined || secAgain.initial !== undefined) throw new Error('secret leaked in stash');
+    `);
+  });
+
+  test('review #3, #5, #8: back inside $ref object array prints no false ref error, no red cross, and uses dotted path list[0].a', () => {
+    const schema = {
+      type: 'object',
+      $defs: {
+        p: {
+          type: 'object',
+          properties: {
+            a: { type: 'string' },
+            b: { type: 'string' },
+          },
+        },
+      },
+      properties: {
+        list: {
+          type: 'array',
+          minItems: 1,
+          items: { $ref: '#/$defs/p' },
+        },
+      },
+    };
+    const run = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Enter the value for list[0].a:', send: 'hi\r' },
+        { wait: 'Enter the value for list[0].b:', send: SHIFT_TAB },
+        { wait: 'Enter the value for list[0].a:', send: `${CTRL_U}bye\r` },
+        { wait: 'Enter the value for list[0].b:', send: 'ok\r' },
+        { wait: 'Do you want to add another item to list?', send: 'n' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ list: [{ a: 'bye', b: 'ok' }] });
+    const transcript = run.transcript.join('\n');
+    expect(transcript).not.toContain('Error resolving reference');
+    expect(transcript).not.toContain('✖');
+    expect(transcript).toContain('↩');
+  });
+
+  test('review #4: non-cloneable value in ref (function) does not throw DataCloneError', () => {
+    runWithWorkspaceDeps(`
+      import objectFromSchema from './.workspace/bun/dist/default/esm/index.js';
+      import { cloneRef } from './src/xPrompt.js';
+
+      const fn = () => 1;
+      const ref = { a: 'x', f: fn, nested: { list: [1, { b: fn }] } };
+      const copy = cloneRef(ref);
+      if (copy === ref || copy.nested === ref.nested || copy.nested.list === ref.nested.list) {
+        throw new Error('expected deep copy of plain objects and arrays');
+      }
+      if (copy.f !== fn || copy.nested.list[1].b !== fn) {
+        throw new Error('expected function reference preserved');
+      }
+      // Exercise through objectFromSchema with const property so no TTY is needed.
+      const res = await objectFromSchema({
+        schema: { type: 'object', properties: { a: { const: 'x' } } },
+        ref,
+      });
+      if (res.a !== 'x' || typeof res.f !== 'function') {
+        throw new Error('unexpected result: ' + JSON.stringify(res));
+      }
+    `);
+  });
+
+  test('review #6: summarizeExisting shows only count for secret array items', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        tokens: {
+          type: 'array',
+          items: { type: 'string', subtype: 'password' },
+        },
+      },
+    };
+    const run = runScriptedCase({
+      schema,
+      ref: { tokens: ['top-secret-alpha', 'top-secret-beta'] },
+      steps: [
+        { wait: 'Do you want to add another item to tokens?', send: 'n' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ tokens: ['top-secret-alpha', 'top-secret-beta'] });
+    const transcript = run.transcript.join('\n');
+    expect(transcript).toContain('tokens already has 2 item(s).');
+    expect(transcript).not.toContain('top-secret-alpha');
+    expect(transcript).not.toContain('top-secret-beta');
+  });
 });

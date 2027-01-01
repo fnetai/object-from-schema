@@ -11,6 +11,7 @@ import { OMIT_VALUE } from './ask';
 import checkValue from './checkValue';
 import {
   allowsNull,
+  formatUnshownHint,
   isObjectXPrompt,
   isSecretPrompt,
   isSingleQuestionArray,
@@ -54,8 +55,6 @@ export async function askSingleQuestion(node, fullPath, { isRequired, existingVa
       ? `Select items for ${fullPath}:`
       : `Enter the value for ${fullPath}:`
   );
-  const message = `${baseMessage}${isRequired ? ' (required)' : ''}${formatCurrentHint(initialValue, isSecret)}`;
-
   const toValue = (answer) => {
     let val = valueOfChoice(xp.choices, answer);
     if (Array.isArray(enumValues)) {
@@ -66,6 +65,15 @@ export async function askSingleQuestion(node, fullPath, { isRequired, existingVa
 
   const hasCustomValidate = xp.validate !== undefined;
   const hasResult = xp.result !== undefined;
+  const keepExistingOnEmpty = hasResult
+    && existingValue !== undefined
+    && existingValue !== null
+    && typeof existingValue === 'object';
+
+  const hintText = keepExistingOnEmpty
+    ? formatUnshownHint(existingValue, isSecret)
+    : formatCurrentHint(initialValue, isSecret);
+  const message = `${baseMessage}${isRequired ? ' (required)' : ''}${keepExistingOnEmpty && hintText ? ` [${hintText}]` : hintText}`;
 
   const defaultValidate = (input) => {
     const val = toValue(input);
@@ -94,7 +102,9 @@ export async function askSingleQuestion(node, fullPath, { isRequired, existingVa
     secret: isSecret,
     skippable: !isRequired,
     choices,
-    initial: initialValue,
+    initial: keepExistingOnEmpty ? undefined : initialValue,
+    existingValue: keepExistingOnEmpty ? existingValue : undefined,
+    keepExistingOnEmpty,
     validate,
     validateAfterResult: !hasCustomValidate && hasResult,
     result: parseResultFn(xp.result),

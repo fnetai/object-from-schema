@@ -1,6 +1,6 @@
 import fnetPrompt from '@fnet/prompt';
 import resolveStyles from './styles';
-import { normalizeChoices, parseResultFn } from './xPrompt';
+import { cloneRef, normalizeChoices, parseResultFn } from './xPrompt';
 
 export const OMIT_VALUE = Symbol('OMIT_VALUE');
 
@@ -130,8 +130,13 @@ export async function terminalAsker(q) {
   const rawChoices = q.choices ?? (xPrompt?.choices ? normalizeChoices(xPrompt.choices) : undefined);
   const choices = rawChoices ? normalizeChoices(rawChoices) : undefined;
 
-  const initialSource = q.initial !== undefined ? q.initial : xPrompt?.initial;
-  const initial = resolveInitial(type, choices, initialSource);
+  const canKeepExisting = Boolean(q.keepExistingOnEmpty && q.existingValue !== undefined);
+  const initialSource = q.stashedRaw !== undefined
+    ? q.stashedRaw
+    : (q.initial !== undefined ? q.initial : xPrompt?.initial);
+  const initial = (canKeepExisting && q.stashedRaw === undefined)
+    ? undefined
+    : resolveInitial(type, choices, initialSource);
 
   const promptConfig = {
     type,
@@ -176,6 +181,8 @@ export async function terminalAsker(q) {
 
   const resultFn = typeof q.result === 'function' ? q.result : parseResultFn(xPrompt?.result);
   let emptyOptionalNumber = false;
+  let keptExisting = false;
+  let capturedRaw;
   let lastResultRaw = Symbol('unset');
   let lastResultVal;
   const runResultOnce = (ctx, value) => {
@@ -190,6 +197,7 @@ export async function terminalAsker(q) {
   promptConfig.validate = function validateWrapper(value, state) {
     if (acceptsBackWord && isWordCommand(value, '__back')) return true;
     if (acceptsSkipWord && isWordCommand(value, '__skip')) return true;
+    if (canKeepExisting && value === '') return true;
     if (isNumber && nothingTyped(this)) {
       return q.required ? 'This field is required.' : true;
     }
@@ -210,11 +218,16 @@ export async function terminalAsker(q) {
   promptConfig.result = function resultWrapper(value) {
     if (acceptsBackWord && isWordCommand(value, '__back')) return '__back';
     if (acceptsSkipWord && isWordCommand(value, '__skip')) return '__skip';
+    if (canKeepExisting && value === '') {
+      keptExisting = true;
+      return '';
+    }
     if (isNumber && nothingTyped(this)) {
       emptyOptionalNumber = true;
       return '';
     }
     if (typeof resultFn === 'function') {
+      capturedRaw = value;
       return runResultOnce(this, value);
     }
     return value;
@@ -222,6 +235,14 @@ export async function terminalAsker(q) {
 
   let actionTaken = null;
   if (isTTY) {
+    const neutralizeCancel = (ctx, mark) => {
+      const neutral = (s) => (ctx.styles?.muted ? ctx.styles.muted(s) : s);
+      ctx.prefix = () => neutral(mark);
+      if (ctx.styles) {
+        ctx.styles.cancelled = neutral;
+      }
+    };
+
     promptConfig.prev = async function handlePrev() {
       if (MULTI_FIELD_TYPES.has(type) && this.index > 0) {
         const proto = Object.getPrototypeOf(this);
@@ -231,6 +252,7 @@ export async function terminalAsker(q) {
       }
       if (q.canGoBack) {
         actionTaken = 'back';
+        neutralizeCancel(this, '↩');
         return this.cancel();
       }
       return this.alert();
@@ -246,6 +268,7 @@ export async function terminalAsker(q) {
     promptConfig.ofsSkip = async function handleSkip() {
       if (q.canSkip) {
         actionTaken = 'skip';
+        neutralizeCancel(this, '↷');
         return this.cancel();
       }
       return this.alert();
@@ -266,6 +289,10 @@ export async function terminalAsker(q) {
   if (actionTaken === 'skip') return { action: 'skip' };
   if (acceptsBackWord && isWordCommand(raw, '__back')) return { action: 'back' };
   if (acceptsSkipWord && isWordCommand(raw, '__skip')) return { action: 'skip' };
+
+  if (keptExisting) {
+    return { action: 'answer', value: cloneRef(q.existingValue), raw: undefined, keepExisting: true };
+  }
 
   if (emptyOptionalNumber || (isNumber && raw === '' && !q.required)) {
     return { action: 'skip' };
@@ -288,7 +315,11 @@ export async function terminalAsker(q) {
   }
 
   const finalValue = typeof q.toValue === 'function' ? q.toValue(raw) : raw;
-  return { action: 'answer', value: finalValue };
+  return {
+    action: 'answer',
+    value: finalValue,
+    ...(typeof resultFn === 'function' ? { raw: capturedRaw } : {}),
+  };
 }
 
 /**
@@ -298,6 +329,7 @@ export async function terminalAsker(q) {
 export function createSession({ asker = terminalAsker } = {}) {
   const record = [];
   const stashed = new Map();
+  const stashedRaw = new Map();
   let cursor = 0;
 
   const isReplaying = () => cursor < record.length;
@@ -340,12 +372,16 @@ export function createSession({ asker = terminalAsker } = {}) {
           const saved = stashed.get(stashKey);
           initial = saved === OMIT_VALUE ? undefined : saved;
         }
+        const savedRaw = !isSecret && stashedRaw.has(stashKey)
+          ? stashedRaw.get(stashKey)
+          : undefined;
 
         const res = await asker({
           ...q,
           path,
           kind,
           initial,
+          stashedRaw: savedRaw,
           canGoBack,
           canSkip,
         });
@@ -355,22 +391,33 @@ export function createSession({ asker = terminalAsker } = {}) {
             continue;
           }
           const popped = record.pop();
-          if (popped && !popped.secret && popped.value !== OMIT_VALUE && popped.value !== undefined) {
-            stashed.set(`${popped.path}\0${popped.kind}`, popped.value);
+          if (popped && !popped.secret) {
+            const popKey = `${popped.path}\0${popped.kind}`;
+            if (popped.value !== OMIT_VALUE && popped.value !== undefined) {
+              stashed.set(popKey, popped.value);
+            }
+            if (popped.raw !== undefined) {
+              stashedRaw.set(popKey, popped.raw);
+            } else {
+              stashedRaw.delete(popKey);
+            }
           }
           throw new BackSignal();
         }
 
         if (res?.action === 'skip') {
-          record.push({ path, kind, value: OMIT_VALUE, secret: isSecret });
+          record.push({ path, kind, value: OMIT_VALUE, raw: undefined, secret: isSecret });
           stashed.delete(stashKey);
+          stashedRaw.delete(stashKey);
           cursor++;
           return OMIT_VALUE;
         }
 
         const value = res?.value;
-        record.push({ path, kind, value, secret: isSecret });
+        const raw = res?.raw;
+        record.push({ path, kind, value, raw, secret: isSecret });
         stashed.delete(stashKey);
+        stashedRaw.delete(stashKey);
         cursor++;
         return value;
       }
