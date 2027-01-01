@@ -132,6 +132,7 @@ function buildLeafQuestion(key, node, path, requiredFields, existingValue, { roo
     path: fullPath,
     title: node.title,
     description: node.description,
+    baseMessage,
     message,
     kind: promptType,
     schema: node,

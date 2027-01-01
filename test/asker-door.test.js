@@ -433,7 +433,7 @@ describe('@fnet/object-from-schema host asker door (0.2.2)', () => {
     expect(JSON.stringify(data.rounds)).not.toContain('Ctrl+O');
   });
 
-  test('session.log messages (array constraints, duplicate retry, dependentRequired) are forwarded into prompt message/description instead of console.log', () => {
+  test('session.log messages (array constraints, duplicate retry, dependentRequired) are forwarded into options.about instead of console.log or q.message/description', () => {
     const { data, stdout } = runWithWorkspaceDeps(`
       import ofs from './src/index.js';
       ${HOST_HELPER}
@@ -474,8 +474,10 @@ describe('@fnet/object-from-schema host asker door (0.2.2)', () => {
           return r;
         },
         {
-          onCall: (list) => {
-            for (const q of list) seen.push({ name: q.name, message: q.message, description: q.description });
+          onCall: (list, opts) => {
+            for (const q of list) {
+              seen.push({ name: q.name, message: q.message, description: q.description, about: opts?.about });
+            }
           },
         }
       );
@@ -485,15 +487,157 @@ describe('@fnet/object-from-schema host asker door (0.2.2)', () => {
     expect(data.out).toEqual({ tags: ['a', 'b'], useCard: true, cardNo: '4111' });
     expect(stdout.trim()).toBe('');
     const firstTag = data.seen.find((q) => q.message.includes('tags[0]'));
-    expect(firstTag.message).toContain('Minimum items: 2');
-    expect(firstTag.message).toContain('Maximum items: 3');
-    expect(firstTag.message).toContain('Items must be unique');
-    expect(firstTag.description).toContain('Minimum items: 2');
+    expect(firstTag.about).toContain('Minimum items: 2');
+    expect(firstTag.about).toContain('Maximum items: 3');
+    expect(firstTag.about).toContain('Items must be unique');
+    expect(firstTag.message).not.toContain('Minimum items: 2');
+    expect(firstTag.description).toBeUndefined();
     const retryQ = data.seen.find((q) => q.message.includes('different value'));
-    expect(retryQ.message).toContain('must be unique');
+    expect(retryQ.about).toContain('must be unique');
+    expect(retryQ.message).not.toContain('must be unique');
     const depQ = data.seen.find((q) => q.message.includes('Card number'));
-    expect(depQ.message).toContain('Because "useCard" is present, "cardNo" is also required.');
-    expect(depQ.description).toContain('Because "useCard" is present, "cardNo" is also required.');
+    expect(depQ.about).toContain('Because "useCard" is present, "cardNo" is also required.');
+    expect(depQ.message).not.toContain('Because "useCard" is present');
+    expect(depQ.description).toBeUndefined();
+  });
+
+  test('options.about identifies each object form (root omitted when untitled, nested db: Database, untitled sub, list item e[0]: Entry)', () => {
+    const { data } = runWithWorkspaceDeps(`
+      import ofs from './src/index.js';
+      ${HOST_HELPER}
+      const rounds = [];
+      const als = new AsyncLocalStorage();
+      globalThis[ASKER_KEY] = als;
+      const schema = {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          db: {
+            type: 'object',
+            title: 'Database',
+            properties: {
+              host: { type: 'string', title: 'Host' },
+              port: { type: 'integer', title: 'Port' },
+            },
+            required: ['host', 'port'],
+          },
+          sub: {
+            type: 'object',
+            properties: {
+              k: { type: 'string' },
+            },
+            required: ['k'],
+          },
+          e: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 1,
+            items: {
+              type: 'object',
+              title: 'Entry',
+              properties: { h: { type: 'string', title: 'Header' } },
+              required: ['h'],
+            },
+          },
+        },
+        required: ['name', 'e'],
+      };
+      const store = makeHostAsker(
+        (list) => {
+          const r = {};
+          for (const q of list) r[q.name] = q.name === 'port' ? 5432 : 'v';
+          return r;
+        },
+        { onCall: (list, opts) => rounds.push({ names: list.map((q) => q.name), about: opts?.about }) }
+      );
+      const out = await als.run(store, () => ofs({ schema }));
+
+      const titledRounds = [];
+      const titledRoot = {
+        type: 'object',
+        title: 'App Config',
+        properties: { a: { type: 'string' } },
+        required: ['a'],
+      };
+      const store2 = makeHostAsker(
+        () => ({ a: 'x' }),
+        { onCall: (list, opts) => titledRounds.push({ names: list.map((q) => q.name), about: opts?.about }) }
+      );
+      await als.run(store2, () => ofs({ schema: titledRoot }));
+
+      emit({ out, rounds, titledRounds });
+    `);
+    expect(data.rounds).toEqual([
+      { names: ['name'], about: undefined },
+      { names: ['host', 'port'], about: 'db: Database' },
+      { names: ['k'], about: 'sub' },
+      { names: ['h'], about: 'Array constraints for e:\nMinimum items: 1\nMaximum items: 1\ne[0]: Entry' },
+    ]);
+    expect(data.titledRounds).toEqual([
+      { names: ['a'], about: 'App Config' },
+    ]);
+  });
+
+  test('description is omitted when message already uses it, and kept when title or x-prompt.message differs', () => {
+    const { data } = runWithWorkspaceDeps(`
+      import ofs from './src/index.js';
+      ${HOST_HELPER}
+      const fields = [];
+      const als = new AsyncLocalStorage();
+      globalThis[ASKER_KEY] = als;
+      const schema = {
+        type: 'object',
+        properties: {
+          descOnly: { type: 'string', description: 'Only a description' },
+          titleAndDesc: { type: 'string', title: 'Short Title', description: 'Longer description' },
+          customMsg: { type: 'string', description: 'Schema desc', 'x-prompt': { type: 'input', message: 'Prompt msg' } },
+          optDescOnly: { type: 'string', description: 'Optional desc' },
+        },
+        required: ['descOnly', 'titleAndDesc', 'customMsg'],
+      };
+      const store = makeHostAsker(
+        () => ({ descOnly: 'a', titleAndDesc: 'b', customMsg: 'c' }),
+        {
+          onCall: (list) => {
+            for (const q of list) {
+              fields.push({ name: q.name, title: q.title, message: q.message, description: q.description });
+            }
+          },
+        }
+      );
+      await als.run(store, () => ofs({ schema }));
+      emit(fields);
+    `);
+    const byName = Object.fromEntries(data.map((f) => [f.name, f]));
+    expect(byName.descOnly.description).toBeUndefined();
+    expect(byName.optDescOnly.description).toBeUndefined();
+    expect(byName.titleAndDesc.title).toBe('Short Title');
+    expect(byName.titleAndDesc.description).toBe('Longer description');
+    expect(byName.customMsg.description).toBe('Schema desc');
+  });
+
+  test('trailing session.log notes left after the last question are flushed to console.warn (never console.log)', () => {
+    const { data, stdout, stderr } = runWithWorkspaceDeps(`
+      import ofs from './src/index.js';
+      ${HOST_HELPER}
+      const als = new AsyncLocalStorage();
+      globalThis[ASKER_KEY] = als;
+      const schema = {
+        type: 'object',
+        minProperties: 2,
+        properties: {
+          only: { type: 'string' },
+        },
+        required: ['only'],
+      };
+      const store = makeHostAsker(() => ({ only: 'x' }));
+      const out = await als.run(store, () => ofs({ schema }));
+      emit({ out });
+    `);
+    expect(data.out).toEqual({ only: 'x' });
+    expect(stdout.trim()).toBe('');
+    expect(stderr).toContain('Warning:');
+    expect(stderr).toMatch(/minProperties|at least 2/i);
   });
 
   test('password field refuses with PROMPT_NOT_ASKED and leaks neither secret ref value nor secret name', () => {

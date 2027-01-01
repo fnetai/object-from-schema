@@ -21,6 +21,17 @@ import {
   parseValidateFn,
 } from './xPrompt';
 
+function objectAbout(node, path) {
+  const cleanPath = String(path || '').replace(/\.$/, '');
+  const label = (typeof node?.title === 'string' && node.title.trim())
+    || (typeof node?.description === 'string' && node.description.trim())
+    || '';
+  if (cleanPath && label) return `${cleanPath}: ${label}`;
+  if (cleanPath) return cleanPath;
+  if (label) return label;
+  return undefined;
+}
+
 function formatCurrentHint(initialValue, isSecret) {
   if (isSecret || initialValue === undefined || initialValue === null || initialValue === '') {
     return '';
@@ -203,7 +214,7 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
         if (item) batch.push(item);
       }
       if (batch.length > 0) {
-        prefetchedKeys = await session.askBatch(batch);
+        prefetchedKeys = await session.askBatch(batch, { about: objectAbout(node, path) });
       }
     }
 

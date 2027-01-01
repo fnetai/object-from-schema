@@ -699,17 +699,19 @@ so browser builds stay free of Node built-ins.
   deferred `if`/`then`/`else` and `allOf` fields, dependency targets, secrets, and dynamic
   `x-prompt` fields (with `skip`, function `initial`/`choices`, or context-reading
   `validate`/`result`) stay outside the batch and are asked as the walk reaches them.
-- **Optional fields (`omit: true`):** every call to `store.ask` passes `{ omit: true }`. An
-  optional field with no `initial` that the client leaves out is absent from the returned answers
-  (neither `validate` nor `result` runs), so optional booleans, numbers, enums, and lists are
-  omitted from the result object (or set to `null` when the schema allows `null`) instead of
-  receiving `false`, `0`, the first choice, or `[]`.
+- **Optional fields (`omit: true`):** every call to `store.ask` passes `{ omit: true }` (and
+  `about` when there are waiting notes or an object header). An optional field with no `initial`
+  that the client leaves out is absent from the returned answers (neither `validate` nor `result`
+  runs), so optional booleans, numbers, enums, and lists are omitted from the result object (or
+  set to `null` when the schema allows `null`) instead of receiving `false`, `0`, the first
+  choice, or `[]`.
+- **Context and notes (`about`):** each object batch sends `about` with waiting notes and the
+  object path and title/description (`db: Database`, `e[0]: Entry`; omitted for an untitled root
+  with no notes). `message` and `description` stay those of the schema, and `description` is left
+  out when `message` already uses that same description. Notes left after the last question (such
+  as a `minProperties` warning) are sent to `console.warn` instead of stdout.
 - **Back is disabled:** `__back` is treated as an ordinary literal answer, and terminal key hints
   (`Shift+Tab`, `Ctrl+O`) are not added to the footer.
-- **Notes stay on the wire:** messages that would be printed with `console.log` in a terminal
-  (array descriptions, `minItems`/`maxItems`/`uniqueItems` constraints, duplicate warnings, and
-  dependency notices) are attached to the next question's `message` and `description` instead of
-  writing to stdout.
 - **Secrets stay refused:** secret fields (`password`, `invisible`, `subtype: 'password'`) are
   never batched, never carry a `ref` value in `initial`, and keep the host's `PROMPT_NOT_ASKED`
   refusal without leaking the secret value or name.

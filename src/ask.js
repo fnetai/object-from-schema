@@ -334,7 +334,7 @@ export async function terminalAsker(q) {
   };
 }
 
-function buildDoorPromptConfig(q, { wireName, pendingNotes = [] }) {
+function buildDoorPromptConfig(q, { wireName }) {
   const xPrompt = q.xPrompt && typeof q.xPrompt === 'object' ? q.xPrompt : null;
   const type = q.type || xPrompt?.type || 'input';
   const isNumber = type === 'numeral' || type === 'number';
@@ -350,11 +350,7 @@ function buildDoorPromptConfig(q, { wireName, pendingNotes = [] }) {
     ? undefined
     : resolveInitial(type, choices, initialSource);
 
-  const noteText = pendingNotes.length > 0 ? pendingNotes.join('\n') : '';
-  const baseMessage = typeof q.message === 'string' ? q.message : '';
-  const message = noteText
-    ? (baseMessage ? `${noteText}\n${baseMessage}` : noteText)
-    : baseMessage;
+  const message = typeof q.message === 'string' ? q.message : '';
 
   const promptConfig = {
     type,
@@ -367,13 +363,10 @@ function buildDoorPromptConfig(q, { wireName, pendingNotes = [] }) {
     promptConfig.title = q.title;
   }
 
-  const descParts = [];
-  if (noteText) descParts.push(noteText);
-  if (typeof q.description === 'string' && q.description.trim() !== '') {
-    descParts.push(q.description);
-  }
-  if (descParts.length > 0) {
-    promptConfig.description = descParts.join('\n');
+  const hasTitle = Boolean(promptConfig.title);
+  const descText = typeof q.description === 'string' ? q.description.trim() : '';
+  if (descText !== '' && message !== q.description && (hasTitle || q.baseMessage !== q.description)) {
+    promptConfig.description = q.description;
   }
 
   if (initial !== undefined) {
@@ -510,6 +503,13 @@ export function createSession({ asker } = {}) {
   const isReplaying = () => cursor < record.length;
   const scopedKey = (p) => (scopeStack.length > 0 ? `${scopeStack.join('|')}|${p}` : p);
   const drainNotes = () => pendingNotes.splice(0, pendingNotes.length);
+  const formatAbout = (notes, contextAbout) => {
+    const parts = [...notes];
+    if (typeof contextAbout === 'string' && contextAbout.trim() !== '') {
+      parts.push(contextAbout);
+    }
+    return parts.length > 0 ? parts.join('\n') : undefined;
+  };
 
   return {
     beginWalk() {
@@ -551,21 +551,29 @@ export function createSession({ asker } = {}) {
       }
     },
 
-    async askBatch(items) {
+    flushNotes() {
+      if (!hostAsker || pendingNotes.length === 0) return;
+      for (const line of drainNotes()) {
+        console.warn(line);
+      }
+    },
+
+    async askBatch(items, { about } = {}) {
       if (!hostAsker || !Array.isArray(items) || items.length === 0) return [];
       const notes = drainNotes();
-      const built = items.map(({ key, q }, idx) => {
+      const aboutText = formatAbout(notes, about);
+      const built = items.map(({ key, q }) => {
         const qPath = String(q.path ?? '');
         const recordPath = scopedKey(qPath);
         const kind = String(q.kind ?? q.type ?? 'input');
         const stashKey = `${recordPath}\0${kind}`;
         const { promptConfig, state } = buildDoorPromptConfig(q, {
           wireName: key,
-          pendingNotes: idx === 0 ? notes : [],
         });
         return { key, q, stashKey, promptConfig, state };
       });
-      const answers = await hostAsker.ask(built.map((item) => item.promptConfig), { omit: true });
+      const callOpts = { omit: true, ...(aboutText ? { about: aboutText } : {}) };
+      const answers = await hostAsker.ask(built.map((item) => item.promptConfig), callOpts);
       const keys = [];
       for (const item of built) {
         const res = interpretDoorAnswer(item.q, answers, item.key, item.state);
@@ -589,12 +597,13 @@ export function createSession({ asker } = {}) {
           prefetched.delete(stashKey);
         } else {
           const notes = drainNotes();
+          const aboutText = formatAbout(notes, q.about);
           const wireName = q.wireName || PROMPT_NAME;
           const { promptConfig, state } = buildDoorPromptConfig(q, {
             wireName,
-            pendingNotes: notes,
           });
-          const answers = await hostAsker.ask([promptConfig], { omit: true });
+          const callOpts = { omit: true, ...(aboutText ? { about: aboutText } : {}) };
+          const answers = await hostAsker.ask([promptConfig], callOpts);
           res = interpretDoorAnswer(q, answers, wireName, state);
         }
         if (res?.action === 'skip') {
