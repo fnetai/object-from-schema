@@ -139,12 +139,12 @@ export default async function processSchemaProperty(key, node, path, requiredFie
 
   // Handle oneOf in value
   if (node.oneOf) {
-    return await processOneOf(node, fullPath, existingValue || {}, { rootSchema, session, skippable: !isRequired });
+    return await processOneOf(node, fullPath, existingValue, { rootSchema, session, skippable: !isRequired });
   }
 
   // Handle anyOf in value
   if (node.anyOf) {
-    return await processAnyOf(node, fullPath, existingValue || {}, { rootSchema, session, skippable: !isRequired });
+    return await processAnyOf(node, fullPath, existingValue, { rootSchema, session, skippable: !isRequired });
   }
 
   // Handle allOf in value

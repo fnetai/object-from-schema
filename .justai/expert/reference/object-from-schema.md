@@ -412,7 +412,12 @@ of its own: every part is walked, and `required` of each part holds for its prop
 
 A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or its
 `title`, or the names of its properties, or its type. A branch need not be an object: one that
-is a text, a number or a boolean is asked as one question. One that is an array is asked as
+is a text, a number, a boolean, an `enum`, a `const` or an array is asked just like a property
+of that schema — with its `description`, `x-prompt`, checks, and `enum` select list (which also
+matches the choice text in a pipe). Inside an array it is required, so an empty answer is refused
+instead of producing `null`. When `ref` holds a value of a different kind than the chosen branch
+(for example an array or a scalar when the object branch is picked), it is ignored rather than
+spread into the new value. One that is an array is asked as
 an array property is, and the array is the value: `{ pay: ['A'] }`.
 
 When the property is optional, `Ctrl+O` at the choice leaves the whole property out.
@@ -670,6 +675,14 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
 | --- | --- | --- |
 | `dependentRequired` reads truthy values rather than property presence | `false`, `0`, or `""` does not trigger dependent fields | kept for compatibility with existing schemas |
 | typing `__skip` in a piped `number` / `numeral` prompt is swallowed by Enquirer's `NumberPrompt` | Enquirer rejects non-numeric keypresses on number prompts | send an empty line (no default) or use `Ctrl+O` in a TTY |
+
+## Changed in 0.2.1
+
+- Single-value, `enum`, `const` and `x-prompt` branches in `oneOf` and `anyOf` are now asked as
+  ordinary properties (with their `description`, checks, `enum` select list, and `x-prompt`), and
+  empty answers inside an array are refused instead of producing `null`.
+- A `ref` value whose kind does not match the chosen `oneOf` / `anyOf` branch (such as an array
+  or scalar when choosing an object branch) is ignored rather than spread into the object.
 
 ## Changed in 0.2.0
 

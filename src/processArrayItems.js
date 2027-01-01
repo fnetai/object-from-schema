@@ -192,9 +192,9 @@ export default async function processArrayItems(
         }
         processedItem = await collectInputsForSchema(refSchema, itemObjectPath, refSchema.required || [], {}, { rootSchema, session });
       } else if (itemsSchema.oneOf) {
-        processedItem = await processOneOf(itemsSchema, itemPath, {}, { rootSchema, session, type_selection: true });
+        processedItem = await processOneOf(itemsSchema, itemPath, undefined, { rootSchema, session, type_selection: true, required: true });
       } else if (itemsSchema.anyOf) {
-        processedItem = await processAnyOf(itemsSchema, itemPath, {}, { rootSchema, session });
+        processedItem = await processAnyOf(itemsSchema, itemPath, undefined, { rootSchema, session, required: true });
       } else if (itemsSchema.allOf) {
         for (const subSchema of itemsSchema.allOf) {
           const collectedSubSchema = await collectInputsForSchema(subSchema, itemObjectPath, subSchema.required || [], {}, { rootSchema, session });

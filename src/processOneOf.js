@@ -1,19 +1,19 @@
 import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from './processSchemaProperty';
-import processTypeInstance from './processTypeInstance';
 import resolveBranches from './resolveBranches';
 import { OMIT_VALUE } from './ask';
+import { existingForBranch, isPlainObject, isValueOrArrayBranch } from './xPrompt';
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
  *
  * @param {Object} node - The schema object containing `oneOf`.
  * @param {string} path - The current path in the schema (for nested objects).
- * @param {Object} refObject - The reference object for defaults (if available).
+ * @param {any} refValue - The reference value for defaults (if available).
  * @param {Object} options - Additional options.
- * @returns {Promise<Object>} The collected input for the selected option.
+ * @returns {Promise<any>} The collected input for the selected option.
  */
-export default async function processOneOf(node, path, refObject, { rootSchema, session, type_selection, skippable = false } = {}) {
+export default async function processOneOf(node, path, refValue, { rootSchema, session, type_selection, skippable = false, required } = {}) {
   // A branch that is a $ref is asked as the schema it points to
   const branches = await resolveBranches(node.oneOf, rootSchema);
 
@@ -56,20 +56,16 @@ export default async function processOneOf(node, path, refObject, { rootSchema, 
   }
 
   const selectedNode = selectedChoice.node;
+  const branchRequired = required !== undefined ? required : Boolean(type_selection || !skippable);
+  const existing = existingForBranch(selectedNode, refValue);
   const branchObjectPath = label ? `${label}.` : '';
-  if (type_selection) {
-    return await processTypeInstance({ path: label, node: selectedNode, rootSchema, session });
+
+  if (label && isValueOrArrayBranch(selectedNode)) {
+    const reqFields = (branchRequired || selectedNode.type === 'array') ? [label] : [];
+    return await processSchemaProperty(label, selectedNode, '', reqFields, existing, { rootSchema, session });
   }
-  else if (['string', 'number', 'integer', 'boolean'].includes(selectedNode.type) && !selectedNode.properties) {
-    return await processTypeInstance({ path: label, node: selectedNode, rootSchema, session });
-  }
-  else if (label && selectedNode.type === 'array') {
-    // The array is the value of the property, not a property of its own
-    const existing = Array.isArray(refObject) ? refObject : undefined;
-    return await processSchemaProperty(label, selectedNode, '', [label], existing, { rootSchema, session });
-  }
-  else {
-    const nextRequiredFields = selectedNode.required || [];
-    return await collectInputsForSchema(selectedNode, branchObjectPath, nextRequiredFields, refObject, { rootSchema, session });
-  }
+
+  const objRef = isPlainObject(refValue) ? refValue : {};
+  const nextRequiredFields = selectedNode.required || [];
+  return await collectInputsForSchema(selectedNode, branchObjectPath, nextRequiredFields, objRef, { rootSchema, session });
 }

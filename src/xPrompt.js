@@ -93,10 +93,56 @@ export function isSecretPrompt(node, promptType) {
   return false;
 }
 
-function isPlainObject(value) {
+export function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Return `refValue` only when its runtime kind matches the chosen branch schema.
+ * Prevents arrays or scalars in `ref` from being spread into object branches as
+ * numeric keys (`0`, `1`, ...), and prevents objects from being passed as scalar
+ * or array defaults.
+ */
+export function existingForBranch(branch, refValue) {
+  if (refValue === undefined || !branch || typeof branch !== 'object') return undefined;
+  if (branch.const !== undefined) return undefined;
+  if (Array.isArray(branch.enum)) {
+    return branch.enum.includes(refValue) ? refValue : undefined;
+  }
+  switch (branch.type) {
+    case 'array':
+      return Array.isArray(refValue) ? refValue : undefined;
+    case 'object':
+      return isPlainObject(refValue) ? refValue : undefined;
+    case 'string':
+      return typeof refValue === 'string' ? refValue : undefined;
+    case 'integer':
+      return typeof refValue === 'number' && Number.isInteger(refValue) ? refValue : undefined;
+    case 'number':
+      return typeof refValue === 'number' ? refValue : undefined;
+    case 'boolean':
+      return typeof refValue === 'boolean' ? refValue : undefined;
+    default:
+      if (branch.properties || branch.additionalProperties || branch.patternProperties) {
+        return isPlainObject(refValue) ? refValue : undefined;
+      }
+      return undefined;
+  }
+}
+
+/**
+ * Whether a `oneOf` / `anyOf` branch should be delegated to `processSchemaProperty`
+ * (single value, `enum`, `const`, `array`, or unresolved `$ref`).
+ */
+export function isValueOrArrayBranch(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.$ref) return true;
+  if (node.const !== undefined || node.enum !== undefined) return true;
+  if (node.type === 'array') return true;
+  if (['string', 'number', 'integer', 'boolean'].includes(node.type) && !node.properties) return true;
+  return false;
 }
 
 /**

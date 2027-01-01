@@ -2,17 +2,18 @@ import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from './processSchemaProperty';
 import resolveBranches from './resolveBranches';
 import { OMIT_VALUE } from './ask';
+import { existingForBranch, isPlainObject, isValueOrArrayBranch } from './xPrompt';
 
 /**
  * Process `anyOf` in the schema, allowing the user to select multiple options and collect inputs for the selected schemas.
  *
  * @param {Object} schema - The schema object containing `anyOf`.
  * @param {string} path - The current path in the schema (for nested objects).
- * @param {Object} refObject - The reference object for defaults (if available).
+ * @param {any} refValue - The reference value for defaults (if available).
  * @param {Object} options - Additional options.
- * @returns {Promise<Object>} The collected input for the selected options.
+ * @returns {Promise<any>} The collected input for the selected options.
  */
-export default async function processAnyOf(schema, path, refObject, { rootSchema, session, skippable = false } = {}) {
+export default async function processAnyOf(schema, path, refValue, { rootSchema, session, skippable = false, required } = {}) {
   // A branch that is a $ref is asked as the schema it points to
   const branches = await resolveBranches(schema.anyOf, rootSchema);
 
@@ -52,24 +53,26 @@ export default async function processAnyOf(schema, path, refObject, { rootSchema
     return {};
   }
 
+  const branchRequired = required !== undefined ? required : !skippable;
   const branchObjectPath = label ? `${label}.` : '';
+  const objRef = isPlainObject(refValue) ? refValue : {};
   let collectedInputs = {};
-  let chosenArray;
+  let chosenValue;
   for (const selectedIndex of selectedOptions) {
     const selectedChoice = choices.find((choice) => choice.value === selectedIndex || choice.name === selectedIndex);
     if (selectedChoice) {
       const selectedSchema = selectedChoice.schema;
-      if (label && selectedSchema.type === 'array') {
-        // The array is the value itself; there is nothing to merge it into
-        const existing = Array.isArray(refObject) ? refObject : undefined;
-        chosenArray = await processSchemaProperty(label, selectedSchema, '', [label], existing, { rootSchema, session });
+      if (label && isValueOrArrayBranch(selectedSchema)) {
+        const existing = existingForBranch(selectedSchema, refValue);
+        const reqFields = (branchRequired || selectedSchema.type === 'array') ? [label] : [];
+        chosenValue = await processSchemaProperty(label, selectedSchema, '', reqFields, existing, { rootSchema, session });
         continue;
       }
       const nextRequiredFields = selectedSchema.required || [];
-      const collectedInput = await collectInputsForSchema(selectedSchema, branchObjectPath, nextRequiredFields, refObject, { rootSchema, session });
+      const collectedInput = await collectInputsForSchema(selectedSchema, branchObjectPath, nextRequiredFields, objRef, { rootSchema, session });
       Object.assign(collectedInputs, collectedInput);
     }
   }
 
-  return chosenArray !== undefined && Object.keys(collectedInputs).length === 0 ? chosenArray : collectedInputs;
+  return chosenValue !== undefined && Object.keys(collectedInputs).length === 0 ? chosenValue : collectedInputs;
 }
