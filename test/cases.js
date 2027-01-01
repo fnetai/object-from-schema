@@ -251,7 +251,7 @@ export const CASES = [
       { wait: 'Enter the value for point[0]:', send: '1\r' },
       { wait: 'Enter the value for point[1]:', send: '2\r' },
       { wait: 'Choose the option for payment:', send: '\x1b[B\r' },
-      { wait: 'payment', send: 'VOUCHER\r' },
+      { wait: 'Voucher code', send: 'VOUCHER\r' },
       { wait: 'Skills?', send: ' \r' },
     ],
   },

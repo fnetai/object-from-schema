@@ -1097,6 +1097,67 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(required.result).toEqual({ pay: { n: '7' } });
   });
 
+  test('a branch in a list that is a type list, has no type, or is a choice itself is asked as a value', () => {
+    const other = { type: 'integer' };
+    const cases = [
+      [{ type: ['string', 'null'] }, []],
+      [{ title: 'Anything' }, []],
+      [{ title: 'Inner', oneOf: [{ type: 'string' }, other] }, [{ wait: 'Inner', send: '\r' }]],
+    ];
+    for (const [branch, inner] of cases) {
+      const run = runScriptedCase({
+        schema: { type: 'object', required: ['l'], properties: { l: { type: 'array', items: { oneOf: [branch, other] } } } },
+        steps: [
+          { wait: 'Choose the option for l[0]:', send: '\r' },
+          ...inner,
+          { wait: branch.title === 'Anything' ? 'Anything ' : 'Enter the value for l[0]:', send: 'T\r' },
+          { wait: 'Do you want to add another item to l?', send: 'n' },
+        ],
+      });
+      expect(run.status).toBe(0);
+      expect(run.result).toEqual({ l: ['T'] });
+    }
+  }, 30_000);
+
+  test('a oneOf beside properties that only names required fields asks nothing of its own', () => {
+    const run = runScriptedCase({
+      schema: {
+        type: 'object',
+        required: ['p'],
+        properties: {
+          p: { type: 'object', properties: { a: { type: 'string' } }, oneOf: [{ required: ['a'] }, { required: ['b'] }] },
+        },
+      },
+      steps: [
+        { wait: 'Enter the value for p.a:', send: 'A\r' },
+        { wait: 'Choose the option for p:', send: '\r' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ p: { a: 'A' } });
+  });
+
+  test('null as a branch is the answer, and a branch that allows null may be left empty in a list', () => {
+    const wrap = (x) => ({ type: 'object', required: ['x'], properties: { x } });
+    const text = { type: 'string' };
+    const more = { wait: 'Do you want to add another item to x?', send: 'n' };
+    const second = '\x1b[B\r';
+    const cases = [
+      [wrap({ oneOf: [text, { type: 'null' }] }), [{ wait: 'Choose the option for x:', send: second }], null],
+      [wrap({ type: 'array', items: { oneOf: [text, { type: 'null' }] } }), [{ wait: 'Choose the option for x[0]:', send: second }, more], [null]],
+      [wrap({ type: 'array', items: { oneOf: [{ type: ['string', 'null'] }] } }), [
+        { wait: 'Choose the option for x[0]:', send: '\r' },
+        { wait: 'Enter the value for x[0]:', send: '\r' },
+        more,
+      ], [null]],
+    ];
+    for (const [schema, steps, x] of cases) {
+      const run = runScriptedCase({ schema, steps });
+      expect(run.status).toBe(0);
+      expect(run.result).toEqual({ x });
+    }
+  }, 30_000);
+
   test('invariant (c) direct: mid-record mismatch truncates stale tail instead of replaying it', () => {
     runWithWorkspaceDeps(`
       import { createSession } from './src/ask.js';
@@ -1122,5 +1183,244 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
         throw new Error('stale tail leaked: ' + JSON.stringify({ m, b, d, step }));
       }
     `);
+  });
+
+  test('#18.1: oneOf single-value branch respects enum, const, x-prompt, and minimum/checks', () => {
+    // enum: select list instead of free text, refuses nonsense in pipe too
+    const enumSchema = {
+      type: 'object',
+      properties: {
+        plan: {
+          oneOf: [
+            { type: 'string', enum: ['free', 'pro'] },
+            { type: 'object', properties: { custom: { type: 'string' } } },
+          ],
+        },
+      },
+    };
+    const rEnum = runScriptedCase({
+      schema: enumSchema,
+      steps: [
+        { wait: 'Choose the option for plan:', send: '\r' },
+        { wait: 'Enter the value for plan:', send: '\x1b[B\r' }, // pick 'pro' from select
+      ],
+    });
+    expect(rEnum.status).toBe(0);
+    expect(rEnum.result).toEqual({ plan: 'pro' });
+
+    // const: taken without asking a second question
+    const constSchema = {
+      type: 'object',
+      properties: {
+        mode: {
+          oneOf: [
+            { const: 'auto' },
+            { type: 'string' },
+          ],
+        },
+      },
+    };
+    const rConst = runScriptedCase({
+      schema: constSchema,
+      steps: [
+        { wait: 'Choose the option for mode:', send: '\r' },
+      ],
+    });
+    expect(rConst.status).toBe(0);
+    expect(rConst.result).toEqual({ mode: 'auto' });
+
+    // minimum: refuses 2, accepts 5
+    const minSchema = {
+      type: 'object',
+      properties: {
+        n: {
+          oneOf: [
+            { type: 'integer', minimum: 5 },
+            { type: 'string' },
+          ],
+        },
+      },
+    };
+    const rMin = runScriptedCase({
+      schema: minSchema,
+      steps: [
+        { wait: 'Choose the option for n:', send: '\r' },
+        { wait: 'Enter the value for n:', send: '2\r' },
+        { wait: 'must be >= 5', send: '\x7f5\r' },
+      ],
+    });
+    expect(rMin.status).toBe(0);
+    expect(rMin.result).toEqual({ n: 5 });
+
+    // x-prompt: uses custom message and password masking
+    const xpSchema = {
+      type: 'object',
+      properties: {
+        auth: {
+          oneOf: [
+            { type: 'string', 'x-prompt': { type: 'password', message: 'API token:' } },
+            { type: 'object', properties: { user: { type: 'string' } } },
+          ],
+        },
+      },
+    };
+    const rXp = runScriptedCase({
+      schema: xpSchema,
+      steps: [
+        { wait: 'Choose the option for auth:', send: '\r' },
+        { wait: 'API token:', send: 'secret\r' },
+      ],
+    });
+    expect(rXp.status).toBe(0);
+    expect(rXp.result).toEqual({ auth: 'secret' });
+  });
+
+  test('#18.1 pipe: enum in oneOf branch accepts "pro" and refuses "nonsense"', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        plan: {
+          oneOf: [
+            { type: 'string', enum: ['free', 'pro'] },
+            { type: 'object', properties: { custom: { type: 'string' } } },
+          ],
+        },
+      },
+    };
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ofs-18pipe-'));
+    const payload = path.join(tmp, 'payload.json');
+    fs.writeFileSync(payload, JSON.stringify({ schema, format: 'json' }));
+    try {
+      const ok = spawnSync(process.execPath, [RUN_ONE, payload], { input: '0\npro\n', encoding: 'utf8', timeout: 8000 });
+      expect(ok.status, ok.stderr).toBe(0);
+      const m = ok.stdout.match(/__OFS_RESULT__([\s\S]*?)__OFS_END__/);
+      expect(JSON.parse(m[1])).toEqual({ plan: 'pro' });
+
+      const bad = spawnSync(process.execPath, [RUN_ONE, payload], { input: '0\nnonsense\n', encoding: 'utf8', timeout: 8000 });
+      expect(bad.status).not.toBe(0);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('#18.2: ref kind mismatch never spreads array/scalar indices into object branch or passes object as scalar/array', () => {
+    // Array in ref -> user picks object branch -> no "0", "1" keys!
+    const arrObjSchema = {
+      type: 'object',
+      properties: {
+        x: {
+          oneOf: [
+            { type: 'array', items: { type: 'string' } },
+            { type: 'object', properties: { a: { type: 'string' } } },
+          ],
+        },
+      },
+    };
+    const rArrToObj = runScriptedCase({
+      schema: arrObjSchema,
+      ref: { x: ['p', 'q'] },
+      steps: [
+        { wait: 'Choose the option for x:', send: '\x1b[B\r' },
+        { wait: 'Enter the value for x.a:', send: 'hi\r' },
+      ],
+    });
+    expect(rArrToObj.status).toBe(0);
+    expect(rArrToObj.result).toEqual({ x: { a: 'hi' } });
+
+    // Scalar in ref -> user picks object branch -> no "0", "1", "2" keys!
+    const scalarObjSchema = {
+      type: 'object',
+      properties: {
+        x: {
+          oneOf: [
+            { type: 'string' },
+            { type: 'object', properties: { a: { type: 'string' } } },
+          ],
+        },
+      },
+    };
+    const rScalarToObj = runScriptedCase({
+      schema: scalarObjSchema,
+      ref: { x: 'abc' },
+      steps: [
+        { wait: 'Choose the option for x:', send: '\x1b[B\r' },
+        { wait: 'Enter the value for x.a:', send: 'hi\r' },
+      ],
+    });
+    expect(rScalarToObj.status).toBe(0);
+    expect(rScalarToObj.result).toEqual({ x: { a: 'hi' } });
+
+    // Object in ref -> user picks scalar branch -> object is not passed as [Current: [object Object]]
+    const rObjToScalar = runScriptedCase({
+      schema: scalarObjSchema,
+      ref: { x: { a: 'old' } },
+      steps: [
+        { wait: 'Choose the option for x:', send: '\r' },
+        { wait: 'Enter the value for x:', send: 'fresh\r' },
+      ],
+    });
+    expect(rObjToScalar.status).toBe(0);
+    expect(rObjToScalar.result).toEqual({ x: 'fresh' });
+    expect(rObjToScalar.transcript.join('\n')).not.toContain('[object Object]');
+
+    // Object in ref -> user picks array branch -> starts fresh at x[0]
+    const rObjToArr = runScriptedCase({
+      schema: arrObjSchema,
+      ref: { x: { a: 'old' } },
+      steps: [
+        { wait: 'Choose the option for x:', send: '\r' },
+        { wait: 'Enter the value for x[0]:', send: 'item1\r' },
+        { wait: 'Do you want to add another item to x?', send: 'n' },
+      ],
+    });
+    expect(rObjToArr.status).toBe(0);
+    expect(rObjToArr.result).toEqual({ x: ['item1'] });
+  });
+
+  test('#18.3: empty answer to a scalar oneOf branch inside a list is refused (no [null])', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        l: {
+          type: 'array',
+          minItems: 1,
+          items: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+        },
+      },
+    };
+    const run = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Choose the option for l[0]:', send: '\r' },
+        { wait: 'Enter the value for l[0]: (required)', send: '\r' },
+        { wait: 'This field is required.', send: 'filled\r' },
+        { wait: 'Do you want to add another item to l?', send: 'n' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ l: ['filled'] });
+  });
+
+  test('#18: anyOf with a single-value branch asks it properly instead of returning {}', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        val: {
+          anyOf: [
+            { type: 'string', enum: ['a', 'b'] },
+            { type: 'object', properties: { k: { type: 'string' } } },
+          ],
+        },
+      },
+    };
+    const run = runScriptedCase({
+      schema,
+      steps: [
+        { wait: 'Choose the options for val:', send: ' \r' },
+        { wait: 'Enter the value for val:', send: '\x1b[B\r' }, // pick 'b'
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ val: 'b' });
   });
 });

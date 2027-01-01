@@ -411,9 +411,20 @@ branches give (`{ identification: { passport: 'P123', idCard: 'ID9' } }`). `allO
 of its own: every part is walked, and `required` of each part holds for its properties.
 
 A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or its
-`title`, or the names of its properties, or its type. A branch need not be an object: one that
-is a text, a number or a boolean is asked as one question. One that is an array is asked as
-an array property is, and the array is the value: `{ pay: ['A'] }`.
+`title`, or the names of its properties, or its type.
+
+A branch need not be an object:
+
+- One that is a text, a number, a yes or no, an `enum` or a `const` is asked just like a property
+  with that schema: with its `description`, `x-prompt`, checks, and the list of its `enum` (in a
+  pipe the text of the choice is taken as well).
+- One that is an array is asked as an array property is, and the array is the value:
+  `{ pay: ['A'] }`.
+- `type: null` asks nothing more: choosing it gives `null`.
+- In a list (`items: { oneOf: [...] }`) the answer is required, unless the branch allows `null`.
+
+When `ref` holds a value of another kind than the chosen branch (an array or a text, and the
+object branch is chosen), it is not used.
 
 When the property is optional, `Ctrl+O` at the choice leaves the whole property out.
 
@@ -670,6 +681,14 @@ Tracked in `fnetai/object-from-schema#3` and remaining edge cases:
 | --- | --- | --- |
 | `dependentRequired` reads truthy values rather than property presence | `false`, `0`, or `""` does not trigger dependent fields | kept for compatibility with existing schemas |
 | typing `__skip` in a piped `number` / `numeral` prompt is swallowed by Enquirer's `NumberPrompt` | Enquirer rejects non-numeric keypresses on number prompts | send an empty line (no default) or use `Ctrl+O` in a TTY |
+
+## Changed in 0.2.1
+
+- Single-value, `enum`, `const` and `x-prompt` branches in `oneOf` and `anyOf` are now asked as
+  ordinary properties (with their `description`, checks, `enum` select list, and `x-prompt`), and
+  empty answers inside an array are refused instead of producing `null`.
+- A `ref` value whose kind does not match the chosen `oneOf` / `anyOf` branch (such as an array
+  or scalar when choosing an object branch) is ignored rather than spread into the object.
 
 ## Changed in 0.2.0
 

@@ -93,10 +93,70 @@ export function isSecretPrompt(node, promptType) {
   return false;
 }
 
-function isPlainObject(value) {
+export function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Return `refValue` only when its runtime kind matches the chosen branch schema.
+ * Prevents arrays or scalars in `ref` from being spread into object branches as
+ * numeric keys (`0`, `1`, ...), and prevents objects from being passed as scalar
+ * or array defaults.
+ */
+export function existingForBranch(branch, refValue) {
+  if (refValue === undefined || !branch || typeof branch !== 'object') return undefined;
+  if (branch.const !== undefined) return undefined;
+  if (Array.isArray(branch.enum)) {
+    return branch.enum.includes(refValue) ? refValue : undefined;
+  }
+  switch (branch.type) {
+    case 'array':
+      return Array.isArray(refValue) ? refValue : undefined;
+    case 'object':
+      return isPlainObject(refValue) ? refValue : undefined;
+    case 'string':
+      return typeof refValue === 'string' ? refValue : undefined;
+    case 'integer':
+      return typeof refValue === 'number' && Number.isInteger(refValue) ? refValue : undefined;
+    case 'number':
+      return typeof refValue === 'number' ? refValue : undefined;
+    case 'boolean':
+      return typeof refValue === 'boolean' ? refValue : undefined;
+    default:
+      if (branch.properties || branch.additionalProperties || branch.patternProperties) {
+        return isPlainObject(refValue) ? refValue : undefined;
+      }
+      // A choice inside the choice looks for itself which of its branches the value fits
+      if (branch.oneOf || branch.anyOf) return refValue;
+      return Array.isArray(branch.type) && typeof refValue !== 'object' ? refValue : undefined;
+  }
+}
+
+const SCALAR_TYPES = ['string', 'number', 'integer', 'boolean'];
+
+/**
+ * Whether the answer of a chosen `oneOf` / `anyOf` branch is the value itself, so that the branch
+ * is asked as a property is, and not walked as an object whose answers are merged.
+ *
+ * @param {Object} node - The chosen branch.
+ * @param {Object} options
+ * @param {boolean} options.inList - The choice is an item of an array. An item has to be a value,
+ *   so a branch that says nothing of an object is asked too. Elsewhere such a branch
+ *   (`{ required: [a] }`) is a condition on the object around it, and asks nothing.
+ * @returns {boolean}
+ */
+export function isValueBranch(node, { inList = false } = {}) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.$ref || node.const !== undefined || node.enum !== undefined || node.type === 'array') return true;
+  const ofObject = node.type === 'object' || node.properties || node.additionalProperties
+    || node.patternProperties || node.allOf;
+  if (ofObject) return false;
+  const types = Array.isArray(node.type) ? node.type : [node.type];
+  if (types.some((type) => SCALAR_TYPES.includes(type))) return true;
+  if (node.oneOf || node.anyOf) return true;
+  return inList && !node.required && node.if === undefined;
 }
 
 /**
