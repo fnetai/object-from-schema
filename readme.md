@@ -15,6 +15,7 @@ The tool operates by reading a JSON schema—either from a file, URL, or directl
 - **Custom Prompts**: Allows customization of prompts using attributes like `x-prompt`.
 - **Validation**: Enforces schema-based validation, ensuring the input data meets all constraints.
 - **Schema and Reference Loading**: Loads schemas and reference data from various sources, including files and URLs.
+- **Host Asker Integration**: When run inside an active `AsyncLocalStorage` at `globalThis[Symbol.for('fnet.asker')]` (such as an MCP tool or A2A skill), plain fields of each object are batched into one form call with `{ omit: true }`, Back is disabled (`__back` is literal text), notes and constraints are forwarded into prompt messages/descriptions instead of `console.log`, and password fields keep `PROMPT_NOT_ASKED`.
 - **Output Formats**: Generates data in JSON or YAML format, or both, based on the user's preference.
 
 ## Conclusion

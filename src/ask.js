@@ -4,6 +4,18 @@ import { cloneRef, normalizeChoices, parseResultFn } from './xPrompt';
 
 export const OMIT_VALUE = Symbol('OMIT_VALUE');
 
+const ASKER_KEY = Symbol.for('fnet.asker');
+
+/**
+ * Return the active host asker from `globalThis[Symbol.for('fnet.asker')]` if present,
+ * or `null` when running outside a host asker context.
+ * Does not import `node:async_hooks` so browser builds stay free of Node built-ins.
+ */
+export function getHostAsker() {
+  const store = globalThis[ASKER_KEY]?.getStore?.();
+  return store && typeof store.ask === 'function' ? store : null;
+}
+
 export class BackSignal extends Error {
   constructor() {
     super('Back');
@@ -322,27 +334,201 @@ export async function terminalAsker(q) {
   };
 }
 
+function buildDoorPromptConfig(q, { wireName, pendingNotes = [] }) {
+  const xPrompt = q.xPrompt && typeof q.xPrompt === 'object' ? q.xPrompt : null;
+  const type = q.type || xPrompt?.type || 'input';
+  const isNumber = type === 'numeral' || type === 'number';
+  const isList = type === 'list';
+  const isSecret = Boolean(q.secret || type === 'password' || type === 'invisible');
+
+  const rawChoices = q.choices ?? (xPrompt?.choices ? normalizeChoices(xPrompt.choices) : undefined);
+  const choices = rawChoices ? normalizeChoices(rawChoices) : undefined;
+
+  const canKeepExisting = Boolean(q.keepExistingOnEmpty && q.existingValue !== undefined);
+  const initialSource = q.initial !== undefined ? q.initial : xPrompt?.initial;
+  const initial = (isSecret || canKeepExisting)
+    ? undefined
+    : resolveInitial(type, choices, initialSource);
+
+  const noteText = pendingNotes.length > 0 ? pendingNotes.join('\n') : '';
+  const baseMessage = typeof q.message === 'string' ? q.message : '';
+  const message = noteText
+    ? (baseMessage ? `${noteText}\n${baseMessage}` : noteText)
+    : baseMessage;
+
+  const promptConfig = {
+    type,
+    name: wireName,
+    message,
+    required: Boolean(q.required),
+  };
+
+  if (typeof q.title === 'string' && q.title.trim() !== '') {
+    promptConfig.title = q.title;
+  }
+
+  const descParts = [];
+  if (noteText) descParts.push(noteText);
+  if (typeof q.description === 'string' && q.description.trim() !== '') {
+    descParts.push(q.description);
+  }
+  if (descParts.length > 0) {
+    promptConfig.description = descParts.join('\n');
+  }
+
+  if (initial !== undefined) {
+    promptConfig.initial = initial;
+  }
+  if (choices !== undefined) {
+    promptConfig.choices = choices;
+  }
+  if (isNumber && q.schema && typeof q.schema === 'object') {
+    if (q.schema.type === 'integer' && xPrompt?.float === undefined) {
+      promptConfig.float = false;
+    }
+    if (typeof q.schema.minimum === 'number' && Number.isFinite(q.schema.minimum) && xPrompt?.min === undefined) {
+      promptConfig.min = q.schema.minimum;
+    }
+    if (typeof q.schema.maximum === 'number' && Number.isFinite(q.schema.maximum) && xPrompt?.max === undefined) {
+      promptConfig.max = q.schema.maximum;
+    }
+  }
+
+  // Copy non-reserved x-prompt properties (excluding styles/footer hints for terminal).
+  if (xPrompt) {
+    for (const [k, v] of Object.entries(xPrompt)) {
+      if (!RESERVED_XPROMPT_KEYS.has(k)) {
+        promptConfig[k] = v;
+      }
+    }
+  }
+
+  const baseFooter = xPrompt?.footer ?? q.footer;
+  if (baseFooter !== undefined && String(baseFooter) !== '') {
+    promptConfig.footer = String(baseFooter);
+  }
+
+  const resultFn = typeof q.result === 'function' ? q.result : parseResultFn(xPrompt?.result);
+  const state = {
+    isList,
+    isNumber,
+    canKeepExisting,
+    resultFn,
+    keptExisting: false,
+    capturedRaw: undefined,
+  };
+
+  let lastResultRaw = Symbol('unset');
+  let lastResultVal;
+  const runResultOnce = (ctx, value) => {
+    if (lastResultRaw === value) return lastResultVal;
+    const out = resultFn.call(ctx, value);
+    lastResultRaw = value;
+    lastResultVal = out;
+    return out;
+  };
+
+  const baseValidate = q.validate;
+  promptConfig.validate = function validateWrapper(value, promptState) {
+    if (canKeepExisting && value === '') return true;
+    if (typeof baseValidate === 'function') {
+      let candidate = value;
+      if (q.validateAfterResult && typeof resultFn === 'function') {
+        try {
+          candidate = runResultOnce(this, value);
+        } catch (err) {
+          return err?.message || 'Invalid value.';
+        }
+      }
+      return baseValidate.call(this, candidate, promptState);
+    }
+    return true;
+  };
+
+  promptConfig.result = function resultWrapper(value) {
+    if (canKeepExisting && value === '') {
+      state.keptExisting = true;
+      return '';
+    }
+    if (typeof resultFn === 'function') {
+      state.capturedRaw = value;
+      return runResultOnce(this, value);
+    }
+    return value;
+  };
+
+  return { promptConfig, state };
+}
+
+function interpretDoorAnswer(q, answers, wireName, state) {
+  if (!answers || typeof answers !== 'object' || !Object.hasOwn(answers, wireName) || answers[wireName] === undefined) {
+    return { action: 'skip' };
+  }
+  const raw = answers[wireName];
+  if (state.keptExisting) {
+    return { action: 'answer', value: cloneRef(q.existingValue), raw: undefined, keepExisting: true };
+  }
+  if (state.isNumber && raw === '' && !q.required) {
+    return { action: 'skip' };
+  }
+  if (state.isList && Array.isArray(raw) && raw.length === 0 && !q.required && q.initial === undefined && !state.resultFn) {
+    return { action: 'skip' };
+  }
+  if (raw === '' && !q.required && !state.resultFn) {
+    if (q.initial !== undefined) {
+      const val = typeof q.toValue === 'function' ? q.toValue(q.initial) : q.initial;
+      return { action: 'answer', value: val };
+    }
+    return { action: 'skip' };
+  }
+  const finalValue = typeof q.toValue === 'function' ? q.toValue(raw) : raw;
+  return {
+    action: 'answer',
+    value: finalValue,
+    ...(typeof state.resultFn === 'function' ? { raw: state.capturedRaw } : {}),
+  };
+}
+
 /**
  * Create a per-call prompt session with record/replay, multi-back stash, and
  * replay-aware logging. No state is shared across calls.
+ * When `globalThis[Symbol.for('fnet.asker')]` holds an active store (and no explicit
+ * `asker` override was passed), questions are routed through that store with
+ * `{ omit: true }`, Back is disabled, and `log()` notes are forwarded onto questions.
  */
-export function createSession({ asker = terminalAsker } = {}) {
+export function createSession({ asker } = {}) {
+  const hostAsker = asker ? null : getHostAsker();
+  const activeAsker = asker || terminalAsker;
   const record = [];
   const stashed = new Map();
   const stashedRaw = new Map();
   const scopeStack = [];
+  const pendingNotes = [];
+  const prefetched = new Map();
   let cursor = 0;
 
   const isReplaying = () => cursor < record.length;
   const scopedKey = (p) => (scopeStack.length > 0 ? `${scopeStack.join('|')}|${p}` : p);
+  const drainNotes = () => pendingNotes.splice(0, pendingNotes.length);
 
   return {
     beginWalk() {
       cursor = 0;
       scopeStack.length = 0;
+      pendingNotes.length = 0;
+      prefetched.clear();
     },
 
     isReplaying,
+
+    isDoorActive() {
+      return Boolean(hostAsker);
+    },
+
+    clearPrefetched(keys) {
+      if (!Array.isArray(keys)) return;
+      for (const key of keys) prefetched.delete(key);
+    },
 
     async withScope(tag, fn) {
       if (!tag) return await fn();
@@ -355,9 +541,38 @@ export function createSession({ asker = terminalAsker } = {}) {
     },
 
     log(...args) {
+      if (hostAsker) {
+        const line = args.map((arg) => (typeof arg === 'string' ? arg : String(arg))).join(' ');
+        if (line !== '') pendingNotes.push(line);
+        return;
+      }
       if (!isReplaying()) {
         console.log(...args);
       }
+    },
+
+    async askBatch(items) {
+      if (!hostAsker || !Array.isArray(items) || items.length === 0) return [];
+      const notes = drainNotes();
+      const built = items.map(({ key, q }, idx) => {
+        const qPath = String(q.path ?? '');
+        const recordPath = scopedKey(qPath);
+        const kind = String(q.kind ?? q.type ?? 'input');
+        const stashKey = `${recordPath}\0${kind}`;
+        const { promptConfig, state } = buildDoorPromptConfig(q, {
+          wireName: key,
+          pendingNotes: idx === 0 ? notes : [],
+        });
+        return { key, q, stashKey, promptConfig, state };
+      });
+      const answers = await hostAsker.ask(built.map((item) => item.promptConfig), { omit: true });
+      const keys = [];
+      for (const item of built) {
+        const res = interpretDoorAnswer(item.q, answers, item.key, item.state);
+        prefetched.set(item.stashKey, res);
+        keys.push(item.stashKey);
+      }
+      return keys;
     },
 
     async ask(q) {
@@ -365,6 +580,34 @@ export function createSession({ asker = terminalAsker } = {}) {
       const recordPath = scopedKey(path);
       const kind = String(q.kind ?? q.type ?? 'input');
       const stashKey = `${recordPath}\0${kind}`;
+
+      if (hostAsker) {
+        const isSecret = Boolean(q.secret);
+        let res;
+        if (prefetched.has(stashKey)) {
+          res = prefetched.get(stashKey);
+          prefetched.delete(stashKey);
+        } else {
+          const notes = drainNotes();
+          const wireName = q.wireName || PROMPT_NAME;
+          const { promptConfig, state } = buildDoorPromptConfig(q, {
+            wireName,
+            pendingNotes: notes,
+          });
+          const answers = await hostAsker.ask([promptConfig], { omit: true });
+          res = interpretDoorAnswer(q, answers, wireName, state);
+        }
+        if (res?.action === 'skip') {
+          record.push({ path: recordPath, kind, value: OMIT_VALUE, raw: undefined, secret: isSecret });
+          cursor++;
+          return OMIT_VALUE;
+        }
+        const value = res?.value;
+        const raw = res?.raw;
+        record.push({ path: recordPath, kind, value, raw, secret: isSecret });
+        cursor++;
+        return value;
+      }
 
       while (true) {
         if (cursor < record.length) {
@@ -390,7 +633,7 @@ export function createSession({ asker = terminalAsker } = {}) {
           ? stashedRaw.get(stashKey)
           : undefined;
 
-        const res = await asker({
+        const res = await activeAsker({
           ...q,
           path,
           kind,

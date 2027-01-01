@@ -1,6 +1,6 @@
 import processAnyOf from "./processAnyOf";
 import processOneOf from './processOneOf';
-import processSchemaProperty from "./processSchemaProperty";
+import processSchemaProperty, { tryBuildBatchableQuestion } from "./processSchemaProperty";
 import processArrayItems from "./processArrayItems";
 import processConditional, { conditionalProperties, allOfConditionalState, conditionHolds, namesOf } from "./processConditional";
 import processDependencies from "./processDependencies";
@@ -168,32 +168,77 @@ export default async function collectInputsForSchema(node, path = '', requiredFi
 
     const { deferred: allOfDeferred } = allOfConditionalState(node, conditionalRequiredFields);
 
-    for (const [key, value] of Object.entries(node.properties)) {
-      // Group 2: named only by allOf then/else (not read by any if, not required by the schema)
-      if (allOfDeferred.has(key)) {
-        continue;
-      }
-
-      // Skip properties that are dependent on other properties that are false or undefined
-      if (dependentFields.includes(key) && !requiredFields.includes(key)) {
-        continue;
-      }
-
-      // Left for the branch of if / then / else. Its place among the keys is kept.
-      if (deferred.includes(key)) {
-        if (!Object.hasOwn(obj, key)) obj[key] = undefined;
-        continue;
-      }
-
-      const answer = await processSchemaProperty(key, value, path, conditionalRequiredFields, obj[key], { rootSchema, session });
-      if (answer === OMIT_VALUE || answer === undefined) {
-        if (allowsNull(value)) {
-          obj[key] = null;
-        } else {
-          delete obj[key];
+    let prefetchedKeys = [];
+    if (session?.isDoorActive?.()) {
+      const dependencyTargets = new Set();
+      if (node.dependentRequired) {
+        for (const fields of Object.values(node.dependentRequired)) {
+          if (Array.isArray(fields)) {
+            for (const f of fields) dependencyTargets.add(f);
+          }
         }
-      } else {
-        obj[key] = answer;
+      }
+      if (node.dependentSchemas) {
+        for (const depSchema of Object.values(node.dependentSchemas)) {
+          for (const f of namesOf(depSchema)) dependencyTargets.add(f);
+        }
+      }
+      if (node.dependencies) {
+        for (const dep of Object.values(node.dependencies)) {
+          if (Array.isArray(dep)) {
+            for (const f of dep) dependencyTargets.add(f);
+          } else {
+            for (const f of namesOf(dep)) dependencyTargets.add(f);
+          }
+        }
+      }
+
+      const batch = [];
+      for (const [key, value] of Object.entries(node.properties)) {
+        if (allOfDeferred.has(key)) continue;
+        if (dependentFields.includes(key) && !requiredFields.includes(key)) continue;
+        if (deferred.includes(key)) continue;
+        if (dependencyTargets.has(key) && !requiredFields.includes(key)) continue;
+        const item = await tryBuildBatchableQuestion(key, value, path, conditionalRequiredFields, obj[key], { rootSchema });
+        if (item) batch.push(item);
+      }
+      if (batch.length > 0) {
+        prefetchedKeys = await session.askBatch(batch);
+      }
+    }
+
+    try {
+      for (const [key, value] of Object.entries(node.properties)) {
+        // Group 2: named only by allOf then/else (not read by any if, not required by the schema)
+        if (allOfDeferred.has(key)) {
+          continue;
+        }
+
+        // Skip properties that are dependent on other properties that are false or undefined
+        if (dependentFields.includes(key) && !requiredFields.includes(key)) {
+          continue;
+        }
+
+        // Left for the branch of if / then / else. Its place among the keys is kept.
+        if (deferred.includes(key)) {
+          if (!Object.hasOwn(obj, key)) obj[key] = undefined;
+          continue;
+        }
+
+        const answer = await processSchemaProperty(key, value, path, conditionalRequiredFields, obj[key], { rootSchema, session });
+        if (answer === OMIT_VALUE || answer === undefined) {
+          if (allowsNull(value)) {
+            obj[key] = null;
+          } else {
+            delete obj[key];
+          }
+        } else {
+          obj[key] = answer;
+        }
+      }
+    } finally {
+      if (prefetchedKeys.length > 0) {
+        session.clearPrefetched(prefetchedKeys);
       }
     }
   }
