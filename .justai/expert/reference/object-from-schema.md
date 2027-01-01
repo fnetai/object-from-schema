@@ -411,14 +411,20 @@ branches give (`{ identification: { passport: 'P123', idCard: 'ID9' } }`). `allO
 of its own: every part is walked, and `required` of each part holds for its properties.
 
 A branch is labelled `Option <n> (<description>)`: the `description` of the branch, or its
-`title`, or the names of its properties, or its type. A branch need not be an object: one that
-is a text, a number, a boolean, an `enum`, a `const` or an array is asked just like a property
-of that schema — with its `description`, `x-prompt`, checks, and `enum` select list (which also
-matches the choice text in a pipe). Inside an array it is required, so an empty answer is refused
-instead of producing `null`. When `ref` holds a value of a different kind than the chosen branch
-(for example an array or a scalar when the object branch is picked), it is ignored rather than
-spread into the new value. One that is an array is asked as
-an array property is, and the array is the value: `{ pay: ['A'] }`.
+`title`, or the names of its properties, or its type.
+
+A branch need not be an object:
+
+- One that is a text, a number, a yes or no, an `enum` or a `const` is asked just like a property
+  with that schema: with its `description`, `x-prompt`, checks, and the list of its `enum` (in a
+  pipe the text of the choice is taken as well).
+- One that is an array is asked as an array property is, and the array is the value:
+  `{ pay: ['A'] }`.
+- `type: null` asks nothing more: choosing it gives `null`.
+- In a list (`items: { oneOf: [...] }`) the answer is required, unless the branch allows `null`.
+
+When `ref` holds a value of another kind than the chosen branch (an array or a text, and the
+object branch is chosen), it is not used.
 
 When the property is optional, `Ctrl+O` at the choice leaves the whole property out.
 

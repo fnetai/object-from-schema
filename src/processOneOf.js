@@ -2,7 +2,7 @@ import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from './processSchemaProperty';
 import resolveBranches from './resolveBranches';
 import { OMIT_VALUE } from './ask';
-import { existingForBranch, isPlainObject, isValueOrArrayBranch } from './xPrompt';
+import { allowsNull, existingForBranch, isPlainObject, isValueBranch } from './xPrompt';
 
 /**
  * Process `oneOf` in the schema, allowing the user to select a specific option and collect inputs for the selected schema.
@@ -60,8 +60,13 @@ export default async function processOneOf(node, path, refValue, { rootSchema, s
   const existing = existingForBranch(selectedNode, refValue);
   const branchObjectPath = label ? `${label}.` : '';
 
-  if (label && isValueOrArrayBranch(selectedNode)) {
-    const reqFields = (branchRequired || selectedNode.type === 'array') ? [label] : [];
+  // `null` has one value: choosing it is the answer
+  if (selectedNode.type === 'null') {
+    return null;
+  }
+
+  if (label && isValueBranch(selectedNode, { inList: type_selection })) {
+    const reqFields = ((branchRequired && !allowsNull(selectedNode)) || selectedNode.type === 'array') ? [label] : [];
     return await processSchemaProperty(label, selectedNode, '', reqFields, existing, { rootSchema, session });
   }
 

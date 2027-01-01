@@ -2,7 +2,7 @@ import collectInputsForSchema from "./collectInputsForSchema";
 import processSchemaProperty from './processSchemaProperty';
 import resolveBranches from './resolveBranches';
 import { OMIT_VALUE } from './ask';
-import { existingForBranch, isPlainObject, isValueOrArrayBranch } from './xPrompt';
+import { existingForBranch, isPlainObject, isValueBranch } from './xPrompt';
 
 /**
  * Process `anyOf` in the schema, allowing the user to select multiple options and collect inputs for the selected schemas.
@@ -62,7 +62,12 @@ export default async function processAnyOf(schema, path, refValue, { rootSchema,
     const selectedChoice = choices.find((choice) => choice.value === selectedIndex || choice.name === selectedIndex);
     if (selectedChoice) {
       const selectedSchema = selectedChoice.schema;
-      if (label && isValueOrArrayBranch(selectedSchema)) {
+      // `null` has one value: choosing it is the answer
+      if (selectedSchema.type === 'null') {
+        chosenValue = null;
+        continue;
+      }
+      if (label && isValueBranch(selectedSchema)) {
         const existing = existingForBranch(selectedSchema, refValue);
         const reqFields = (branchRequired || selectedSchema.type === 'array') ? [label] : [];
         chosenValue = await processSchemaProperty(label, selectedSchema, '', reqFields, existing, { rootSchema, session });

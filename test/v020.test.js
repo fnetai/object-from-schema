@@ -1097,6 +1097,67 @@ describe('0.2.0 inner door, invariants a-i, navigation, single-question x-prompt
     expect(required.result).toEqual({ pay: { n: '7' } });
   });
 
+  test('a branch in a list that is a type list, has no type, or is a choice itself is asked as a value', () => {
+    const other = { type: 'integer' };
+    const cases = [
+      [{ type: ['string', 'null'] }, []],
+      [{ title: 'Anything' }, []],
+      [{ title: 'Inner', oneOf: [{ type: 'string' }, other] }, [{ wait: 'Inner', send: '\r' }]],
+    ];
+    for (const [branch, inner] of cases) {
+      const run = runScriptedCase({
+        schema: { type: 'object', required: ['l'], properties: { l: { type: 'array', items: { oneOf: [branch, other] } } } },
+        steps: [
+          { wait: 'Choose the option for l[0]:', send: '\r' },
+          ...inner,
+          { wait: branch.title === 'Anything' ? 'Anything ' : 'Enter the value for l[0]:', send: 'T\r' },
+          { wait: 'Do you want to add another item to l?', send: 'n' },
+        ],
+      });
+      expect(run.status).toBe(0);
+      expect(run.result).toEqual({ l: ['T'] });
+    }
+  }, 30_000);
+
+  test('a oneOf beside properties that only names required fields asks nothing of its own', () => {
+    const run = runScriptedCase({
+      schema: {
+        type: 'object',
+        required: ['p'],
+        properties: {
+          p: { type: 'object', properties: { a: { type: 'string' } }, oneOf: [{ required: ['a'] }, { required: ['b'] }] },
+        },
+      },
+      steps: [
+        { wait: 'Enter the value for p.a:', send: 'A\r' },
+        { wait: 'Choose the option for p:', send: '\r' },
+      ],
+    });
+    expect(run.status).toBe(0);
+    expect(run.result).toEqual({ p: { a: 'A' } });
+  });
+
+  test('null as a branch is the answer, and a branch that allows null may be left empty in a list', () => {
+    const wrap = (x) => ({ type: 'object', required: ['x'], properties: { x } });
+    const text = { type: 'string' };
+    const more = { wait: 'Do you want to add another item to x?', send: 'n' };
+    const second = '\x1b[B\r';
+    const cases = [
+      [wrap({ oneOf: [text, { type: 'null' }] }), [{ wait: 'Choose the option for x:', send: second }], null],
+      [wrap({ type: 'array', items: { oneOf: [text, { type: 'null' }] } }), [{ wait: 'Choose the option for x[0]:', send: second }, more], [null]],
+      [wrap({ type: 'array', items: { oneOf: [{ type: ['string', 'null'] }] } }), [
+        { wait: 'Choose the option for x[0]:', send: '\r' },
+        { wait: 'Enter the value for x[0]:', send: '\r' },
+        more,
+      ], [null]],
+    ];
+    for (const [schema, steps, x] of cases) {
+      const run = runScriptedCase({ schema, steps });
+      expect(run.status).toBe(0);
+      expect(run.result).toEqual({ x });
+    }
+  }, 30_000);
+
   test('invariant (c) direct: mid-record mismatch truncates stale tail instead of replaying it', () => {
     runWithWorkspaceDeps(`
       import { createSession } from './src/ask.js';
